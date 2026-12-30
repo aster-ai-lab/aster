@@ -15,6 +15,7 @@ import aster_core.store_files;
 import aster_core.value;
 import aster_office.container;
 import .policy;
+import .remote;
 
 fn build_id() -> const u8[:] {
     return "unpaired-k-desktop-development";
@@ -99,16 +100,26 @@ fn host_is_loopback(header: const u8[:]) -> bool {
 }
 
 fn origin_ok(header: const u8[:]) -> bool {
-    if !host_is_loopback(header) { return false; }
+    return origin_ok_host(header, "");
+}
+
+fn origin_ok_host(header: const u8[:], lan_host: const u8[:]) -> bool {
+    let raw = header_value(header, "host");
+    var host = str(raw);
+    to_lower(host[..]);
+    var allowed = host_is_loopback(header);
+    if !allowed && lan_host.len > 0 {
+        var expected = str(lan_host);
+        to_lower(expected[..]);
+        allowed = host[..] == expected[..];
+    }
+    if !allowed { return false; }
     let origin = header_value(header, "origin");
     if origin.len == 0 { return true; }
-    let host = header_value(header, "host");
     var lo_origin = str(origin);
     to_lower(lo_origin[..]);
-    var lo_host = str(host);
-    to_lower(lo_host[..]);
-    let http_expected = str("http://", lo_host[..]);
-    let https_expected = str("https://", lo_host[..]);
+    let http_expected = str("http://", host[..]);
+    let https_expected = str("https://", host[..]);
     return lo_origin[..] == http_expected[..] || lo_origin[..] == https_expected[..];
 }
 
@@ -352,9 +363,11 @@ fn static_page(socket: i64, req_path: const u8[:], root: const u8[:], keep_alive
 
 // Handles a complete non-WebSocket HTTP request after headers have been read.
 // Returns true when the caller may keep the TCP connection open for HTTP/1.1 Keep-Alive.
-fn handle_http(socket: i64, request: const u8[:], body: const u8[:], secret: const u8[:], workspace: const u8[:], state: const u8[:], web_root: const u8[:]) -> bool {
+fn handle_http(socket: i64, request: const u8[:], body: const u8[:], secret: const u8[:], workspace: const u8[:], state: const u8[:], web_root: const u8[:], lan: bool = false) -> bool {
     let keep_alive = wants_keep_alive(request);
-    if !origin_ok(request) { respond_empty(socket, "403 Forbidden", false); return false; }
+    var lan_host: u8[>..] = [];
+    if lan { desktopremote::lan_host(state, lan_host); }
+    if !origin_ok_host(request, lan_host[..]) { respond_empty(socket, "403 Forbidden", false); return false; }
     var method: u8[>..] = [];
     var uri: u8[>..] = [];
     if !request_line(request, method, uri) { respond(socket, "400 Bad Request", "text/plain; charset=utf-8", "Bad request\n", "", false); return false; }
@@ -363,7 +376,19 @@ fn handle_http(socket: i64, request: const u8[:], body: const u8[:], secret: con
         return respond(socket, "200 OK", "application/json; charset=utf-8",
             str("{\"ok\":true,\"version\":\"9.5.2\",\"buildId\":\"", build_id(), "\"}"), "", keep_alive) && keep_alive;
     }
+    if req_path == "/api/auth/pair" && method[..] == "POST" {
+        if !lan { return respond_empty(socket, "403 Forbidden", keep_alive) && keep_alive; }
+        var session: u8[>..] = [];
+        var message: u8[>..] = [];
+        if desktopremote::pair(state, body, session, message) {
+            return respond(socket, "200 OK", "application/json; charset=utf-8",
+                str("{\"session\":", value::quoted(session[..])[..], ",\"remoteClient\":true}"), "", keep_alive) && keep_alive;
+        }
+        return respond(socket, "401 Unauthorized", "application/json; charset=utf-8",
+            str("{\"error\":{\"message\":", value::quoted(message[..])[..], "}}"), "", keep_alive) && keep_alive;
+    }
     if req_path == "/api/auth/local" && method[..] == "POST" {
+        if lan { return respond_empty(socket, "403 Forbidden", keep_alive) && keep_alive; }
         var nodes: json::Node[>..] = [];
         var decoded: u8[>..] = [];
         let parsed, issue = json::parse(body, nodes, decoded);
@@ -376,24 +401,31 @@ fn handle_http(socket: i64, request: const u8[:], body: const u8[:], secret: con
         }
     }
     if req_path == "/api/auth/session" && method[..] == "GET" {
-        if secret.len > 0 && bearer_ok(request, secret) {
+        let bearer = header_value(request, "authorization");
+        let token = if starts_with(bearer, "Bearer ") { bearer[7..] } else { "" };
+        if lan && desktopremote::session_ok(state, token) {
+            return respond(socket, "200 OK", "application/json; charset=utf-8", "{\"authenticated\":true,\"remoteClient\":true}", "", keep_alive) && keep_alive;
+        }
+        if !lan && secret.len > 0 && bearer_ok(request, secret) {
             return respond(socket, "200 OK", "application/json; charset=utf-8", "{\"authenticated\":true,\"remoteClient\":false}", "", keep_alive) && keep_alive;
         } else {
             return respond(socket, "401 Unauthorized", "application/json; charset=utf-8", "{\"authenticated\":false}", "", keep_alive) && keep_alive;
         }
     }
     if req_path == "/api/workspace/file" {
+        if lan { return respond_empty(socket, "403 Forbidden", false) && false; }
         if method[..] == "GET" { return handle_workspace_file_get(socket, request, query, secret, workspace) && false; }
         if method[..] == "PUT" { return handle_workspace_file_put(socket, request, query, body, secret, workspace) && false; }
         respond_empty(socket, "405 Method Not Allowed", keep_alive);
         return keep_alive;
     }
     if req_path == "/api/workspace/office-draft" {
+        if lan { return respond_empty(socket, "403 Forbidden", false) && false; }
         handle_office_draft(socket, method, request, query, body, secret, workspace, state);
         return false;
     }
     if req_path == "/api/koffice/frame" && method[..] == "GET" {
-        if !bearer_ok(request, secret) { return respond_empty(socket, "401 Unauthorized", false) && false; }
+        if lan || !bearer_ok(request, secret) { return respond_empty(socket, "401 Unauthorized", false) && false; }
         var sid_q: u8[>..] = [];
         if !query_param(query, "session", sid_q) { return respond_empty(socket, "400 Bad Request", false) && false; }
         let sid, ok_sid = parse_int(sid_q);
@@ -406,7 +438,7 @@ fn handle_http(socket: i64, request: const u8[:], body: const u8[:], secret: con
         return respond_ex(socket, "200 OK", "image/png", png[..], "no-store", "", keep_alive, false) && keep_alive;
     }
     if req_path == "/api/koffice/export" && method[..] == "GET" {
-        if !bearer_ok(request, secret) { return respond_empty(socket, "401 Unauthorized", false) && false; }
+        if lan || !bearer_ok(request, secret) { return respond_empty(socket, "401 Unauthorized", false) && false; }
         var sid_q: u8[>..] = [];
         if !query_param(query, "session", sid_q) { return respond_empty(socket, "400 Bad Request", false) && false; }
         let sid, ok_sid = parse_int(sid_q);

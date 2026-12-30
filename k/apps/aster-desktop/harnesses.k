@@ -183,15 +183,16 @@ fn find_aster(out: u8[>..]&) -> bool {
 fn append_capabilities(id: const u8[:], out: u8[>..]&) {
     let image = id == "aster" || id == "claude" || id == "codex" || id == "gemini";
     let mid = id == "claude" || id == "codex";
-    let resume = id == "aster" || id == "claude" || id == "codex" || id == "gemini";
+    let resume = id == "aster" || id == "claude" || id == "codex";
+    let listed = id == "aster" || id == "claude" || id == "codex";
+    let fork = id == "claude" || id == "codex";
     let manage = id == "aster";
     format(out, "\"capabilities\":{\"imageInput\":", image,
         ",\"midTurnInput\":", mid, ",\"resume\":", resume,
-        ",\"listSessions\":", resume,
-        ",\"fork\":{\"whole\":", id == "claude" || id == "codex",
-        ",\"atTurn\":", id == "claude" || id == "codex",
-        "},\"historyEdit\":{\"rollbackConversation\":false,\"rewindFiles\":false,\"previewRewindFiles\":false}",
-        ",\"sideQuestion\":", id == "claude" || id == "codex",
+        ",\"listSessions\":", listed,
+        ",\"fork\":{\"whole\":", fork, ",\"atTurn\":false}",
+        ",\"historyEdit\":{\"rollbackConversation\":false,\"rewindFiles\":false,\"previewRewindFiles\":false}",
+        ",\"sideQuestion\":false",
         ",\"mentionTargets\":false,\"sessionManagement\":{\"rename\":", manage, ",\"delete\":", manage, ",\"archive\":", manage, ",\"autoTitle\":false}}");
 }
 
@@ -242,13 +243,20 @@ fn append_argv(id: const u8[:], binary: const u8[:], cwd: const u8[:], out: u8[>
     return out.len > 1;
 }
 
-fn append_claude_argv(binary: const u8[:], session_id: const u8[:], model: const u8[:], mode: const u8[:], out: u8[>..]&) {
+fn append_claude_argv(binary: const u8[:], session_id: const u8[:], model: const u8[:], mode: const u8[:], out: u8[>..]&,
+                      resume: bool = false, fork_from: const u8[:] = "") {
     out.clear();
     out.append(binary); out.push(0);
     out.append("-p\0--input-format\0stream-json\0--output-format\0stream-json\0--verbose\0");
     out.append("--include-partial-messages\0--permission-prompts\0host\0--permission-prompt-tool=stdio\0");
     out.append("--allow-dangerously-skip-permissions\0--include-hook-events\0--replay-user-messages\0--forward-subagent-text\0");
-    if session_id.len > 0 { out.append("--session-id\0"); out.append(session_id); out.push(0); }
+    if fork_from.len > 0 {
+        out.append("--resume\0"); out.append(fork_from); out.push(0);
+        out.append("--fork-session\0");
+        if session_id.len > 0 { out.append("--session-id\0"); out.append(session_id); out.push(0); }
+    } else if resume && session_id.len > 0 {
+        out.append("--resume\0"); out.append(session_id); out.push(0);
+    } else if session_id.len > 0 { out.append("--session-id\0"); out.append(session_id); out.push(0); }
     if model.len > 0 { out.append("--model\0"); out.append(model); out.push(0); }
     if mode.len > 0 { out.append("--permission-mode\0"); out.append(mode); out.push(0); }
     out.push(0);

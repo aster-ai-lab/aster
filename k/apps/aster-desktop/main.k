@@ -4,12 +4,15 @@ import std;
 import os;
 import net;
 import aster_core.config_paths;
+import aster_core.store;
+import aster_core.store_files;
 import .policy;
 import .events;
 import .koffice;
 import .http;
 import .data;
 import .acp_runtime;
+import .remote;
 import .websocket;
 
 const DEFAULT_PORT = 47600;
@@ -20,6 +23,7 @@ struct ConnConfig {
     workspace: u8[],
     state: u8[],
     web_root: u8[],
+    lan: bool = false,
 }
 
 struct AcceptConfig {
@@ -28,6 +32,7 @@ struct AcceptConfig {
     workspace: u8[],
     state: u8[],
     web_root: u8[],
+    lan: bool = false,
 }
 
 fn usage() {
@@ -64,7 +69,7 @@ thread_fn conn_worker(cfg: ConnConfig) {
         }
         let req_path, _, _ = split_once(uri, '?');
         if req_path == "/api/ws" {
-            desktopws::read_loop(cfg.socket, request, rest[..], cfg.secret);
+            desktopws::read_loop(cfg.socket, request, rest[..], cfg.secret, cfg.state, cfg.lan);
             return;
         }
         let length = desktophttp::content_length(request);
@@ -84,7 +89,7 @@ thread_fn conn_worker(cfg: ConnConfig) {
             pending.append(body[length..]);
             body.resize(length, 0);
         }
-        let keep = desktophttp::handle_http(cfg.socket, request, body[..], cfg.secret, cfg.workspace, cfg.state, cfg.web_root);
+        let keep = desktophttp::handle_http(cfg.socket, request, body[..], cfg.secret, cfg.workspace, cfg.state, cfg.web_root, cfg.lan);
         served++;
         if !keep {
             net::close(cfg.socket);
@@ -105,9 +110,36 @@ thread_fn accept_loop(cfg: AcceptConfig) {
                 workspace: cfg.workspace[..],
                 state: cfg.state[..],
                 web_root: cfg.web_root[..],
+                lan: cfg.lan,
             };
             thread_spawn(conn_worker, copy(conn));
         }
+    }
+}
+
+thread_fn lan_watch(cfg: AcceptConfig, port: i64) {
+    var listener: i64 = -1;
+    loop {
+        if desktopremote::enabled(cfg.state) {
+            if listener < 0 {
+                listener = desktopremote::start_lan(cfg.state, port);
+                if listener >= 0 {
+                    var live = AcceptConfig {
+                        listener: listener,
+                        secret: cfg.secret[..],
+                        workspace: cfg.workspace[..],
+                        state: cfg.state[..],
+                        web_root: cfg.web_root[..],
+                        lan: true,
+                    };
+                    thread_spawn(accept_loop, copy(live));
+                }
+            }
+        } else if listener >= 0 {
+            net::close(listener);
+            listener = -1;
+        }
+        sleep_ms(500);
     }
 }
 
@@ -173,6 +205,9 @@ fn main() {
         str(raw_state[..])
     };
     let listener = net::listen_tcp("127.0.0.1", port as! i32);
+    if store::private_dir(state) {
+        store::write_private(config::join_path(state, "desktop-listen-port"), str(net::local_port(listener)));
+    }
     if listener < 0 {
         write_stderr("Cannot bind Desktop Host listener\n");
         exit(1);
@@ -184,8 +219,18 @@ fn main() {
         workspace: workspace[..],
         state: state[..],
         web_root: web_root[..],
+        lan: false,
     };
     thread_spawn(accept_loop, copy(accept_cfg));
+    let lan_cfg = AcceptConfig {
+        listener: 0,
+        secret: secret[..],
+        workspace: workspace[..],
+        state: state[..],
+        web_root: web_root[..],
+        lan: true,
+    };
+    thread_spawn(lan_watch, copy(lan_cfg), net::local_port(listener));
     if serve_mode {
         print(str("http://127.0.0.1:", net::local_port(listener), "#token=", secret[..]));
     } else {

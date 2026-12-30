@@ -10,6 +10,7 @@ import aster_core.value;
 import .events;
 import .harnesses;
 import .acp_runtime;
+import .history;
 
 struct Launch {
     slot: i64,
@@ -19,6 +20,7 @@ struct Launch {
     model: u8[],
     mode: u8[],
     prompt: u8[],
+    fork: bool = false,
     cmd_ch: channel::ByteChannel,
     ready_ch: channel::ByteChannel,
 }
@@ -174,9 +176,18 @@ thread_fn session_worker(launch: Launch) {
         desktopev::post(desktopev::HostEvent { kind: desktopev::ACP_EXITED, slot: launch.slot, .. });
         return;
     }
-    if !send(peer, str("{\"id\":2,\"method\":\"thread/start\",\"params\":{\"cwd\":", value::quoted(launch.cwd[..])[..], "}}")) || !wait_reply(peer, 2, response) {
+    let start = if launch.fork && launch.session_id.len > 0 {
+        str("{\"id\":2,\"method\":\"thread/fork\",\"params\":{\"threadId\":", value::quoted(launch.session_id[..])[..],
+            ",\"excludeTurns\":true,\"cwd\":", value::quoted(launch.cwd[..])[..], "}}")
+    } else if launch.session_id.len > 0 && desktophistory::exists("codex", launch.session_id[..]) {
+        str("{\"id\":2,\"method\":\"thread/resume\",\"params\":{\"threadId\":", value::quoted(launch.session_id[..])[..],
+            ",\"excludeTurns\":true,\"cwd\":", value::quoted(launch.cwd[..])[..], "}}")
+    } else {
+        str("{\"id\":2,\"method\":\"thread/start\",\"params\":{\"cwd\":", value::quoted(launch.cwd[..])[..], "}}")
+    };
+    if !send(peer, start[..]) || !wait_reply(peer, 2, response) {
         if launch.ready_ch.id != 0 { channel::try_send(launch.ready_ch, "ERR:thread"); }
-        desktopev::post(desktopev::HostEvent { kind: desktopev::ACP_ERROR, slot: launch.slot, data: "Codex thread/start failed", .. });
+        desktopev::post(desktopev::HostEvent { kind: desktopev::ACP_ERROR, slot: launch.slot, data: "Codex thread setup failed", .. });
         desktopev::post(desktopev::HostEvent { kind: desktopev::ACP_EXITED, slot: launch.slot, .. });
         return;
     }

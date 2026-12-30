@@ -11,6 +11,7 @@ import aster_core.value;
 import .events;
 import .harnesses;
 import .acp_runtime;
+import .history;
 
 struct Launch {
     slot: i64,
@@ -20,6 +21,8 @@ struct Launch {
     model: u8[],
     mode: u8[],
     prompt: u8[],
+    resume: bool = false,
+    fork_from: u8[] = "",
     cmd_ch: channel::ByteChannel,
     ready_ch: channel::ByteChannel,
 }
@@ -117,7 +120,8 @@ thread_fn session_worker(launch: Launch) {
         return;
     }
     var argv: u8[>..] = [];
-    desktopharness::append_claude_argv(binary[..], launch.session_id[..], launch.model[..], launch.mode[..], argv);
+    let resume = launch.resume || (launch.fork_from.len == 0 && desktophistory::exists("claude", launch.session_id[..]));
+    desktopharness::append_claude_argv(binary[..], launch.session_id[..], launch.model[..], launch.mode[..], argv, resume, launch.fork_from[..]);
     var env_block: u8[>..] = [];
     desktopacp::build_acp_env(launch.state[..], env_block);
     var peer = rpc::Peer { .. };

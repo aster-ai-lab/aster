@@ -53,8 +53,13 @@ def smoke(binary: Path) -> None:
     environment["ASTER_DESKTOP_TOKEN"] = token
     environment["ASTER_DESKTOP_PRODUCT"] = product
     state_dir = tempfile.mkdtemp(prefix="k-desktop-state-")
+    claude_home = tempfile.mkdtemp(prefix="k-desktop-claude-")
+    codex_home = tempfile.mkdtemp(prefix="k-desktop-codex-")
     environment["ASTER_DESKTOP_STATE"] = state_dir
     environment["ASTER_ACP_BIN"] = "none"
+    environment["CLAUDE_CONFIG_DIR"] = claude_home
+    environment["CODEX_HOME"] = codex_home
+    write_native_history_fixtures(claude_home, codex_home)
     web_root = ROOT / "apps/desktop/apps/web/dist"
     if (web_root / "index.html").is_file():
         environment["ASTER_WEB_ROOT"] = str(web_root)
@@ -99,6 +104,40 @@ def smoke(binary: Path) -> None:
             process.kill()
             process.wait()
         shutil.rmtree(state_dir, ignore_errors=True)
+        shutil.rmtree(claude_home, ignore_errors=True)
+        shutil.rmtree(codex_home, ignore_errors=True)
+
+
+CLAUDE_SMOKE_ID = "123e4567-e89b-12d3-a456-426614174000"
+CODEX_SMOKE_ID = "123e4567-e89b-12d3-a456-426614174001"
+
+
+def write_native_history_fixtures(claude_home: str, codex_home: str) -> None:
+    claude_dir = Path(claude_home) / "projects" / "k-desktop-smoke"
+    claude_dir.mkdir(parents=True)
+    (claude_dir / f"{CLAUDE_SMOKE_ID}.jsonl").write_text(
+        json.dumps({
+            "type": "user",
+            "cwd": str(ROOT),
+            "message": {"role": "user", "content": "K Claude native history"},
+        }) + "\n" + json.dumps({
+            "type": "assistant",
+            "message": {"role": "assistant", "content": [{"type": "text", "text": "noted"}]},
+        }) + "\n",
+        encoding="utf-8",
+    )
+    rollout_dir = Path(codex_home) / "sessions" / "2026" / "12" / "30"
+    rollout_dir.mkdir(parents=True)
+    (rollout_dir / f"rollout-2026-12-30T00-00-00-{CODEX_SMOKE_ID}.jsonl").write_text(
+        json.dumps({
+            "type": "session_meta",
+            "payload": {"id": CODEX_SMOKE_ID, "cwd": str(ROOT)},
+        }) + "\n" + json.dumps({
+            "type": "event_msg",
+            "payload": {"type": "user_message", "message": "K Codex native history"},
+        }) + "\n",
+        encoding="utf-8",
+    )
 
 
 def websocket_smoke(port: int, token: str, product: str) -> None:
@@ -144,6 +183,38 @@ def websocket_smoke(port: int, token: str, product: str) -> None:
         body = read_frame_body(connection, frame).decode()
         if '"threads"' not in body:
             raise RuntimeError(f"unexpected threads.list response: {body}")
+        listed = json.loads(body).get("result", {}).get("threads", [])
+        listed_ids = {thread.get("id") for thread in listed}
+        if "claude:123e4567-e89b-12d3-a456-426614174000" not in listed_ids:
+            raise RuntimeError(f"K host did not list Claude native history: {listed_ids}")
+        if "codex:123e4567-e89b-12d3-a456-426614174001" not in listed_ids:
+            raise RuntimeError(f"K host did not list Codex native history: {listed_ids}")
+        opened = send_rpc(connection, mask, 31, json.dumps({
+            "id": 31, "method": "threads.open",
+            "params": {"threadId": "claude:123e4567-e89b-12d3-a456-426614174000"},
+        }, separators=(",", ":")).encode())
+        items = (opened.get("result") or {}).get("items") or []
+        if isinstance(items, dict):
+            items = items.get("items") or []
+        texts = [((item.get("content") or [{}])[0].get("text") if item.get("type") == "user_message" else item.get("text")) for item in items]
+        if "K Claude native history" not in texts:
+            raise RuntimeError(f"Claude native history did not open read-only: {opened}")
+        opened = send_rpc(connection, mask, 32, json.dumps({
+            "id": 32, "method": "threads.open",
+            "params": {"threadId": "codex:123e4567-e89b-12d3-a456-426614174001"},
+        }, separators=(",", ":")).encode())
+        items = (opened.get("result") or {}).get("items") or []
+        if isinstance(items, dict):
+            items = items.get("items") or []
+        texts = [((item.get("content") or [{}])[0].get("text") if item.get("type") == "user_message" else item.get("text")) for item in items]
+        if "K Codex native history" not in texts:
+            raise RuntimeError(f"Codex native history did not open read-only: {opened}")
+        missing_open = send_rpc(connection, mask, 33, json.dumps({
+            "id": 33, "method": "workspace.openExternal",
+            "params": {"cwd": str(ROOT), "target": "folder", "path": "k-desktop-missing-open-target"},
+        }, separators=(",", ":")).encode())
+        if (missing_open.get("error") or {}).get("code") != "bad_request":
+            raise RuntimeError(f"workspace.openExternal did not fail visibly for a missing path: {missing_open}")
         for request_id, method, marker in (
             (3, "agents.list", '"agents"'),
             (4, "projects.list", '"projects"'),
@@ -178,6 +249,44 @@ def websocket_smoke(port: int, token: str, product: str) -> None:
             agent = discovered[agent_id]
             if not agent.get("kind") or "installed" not in agent:
                 raise RuntimeError(f"invalid {agent_id} discovery record: {agent}")
+            caps = agent.get("capabilities") or {}
+            if caps.get("sideQuestion"):
+                raise RuntimeError(f"{agent_id} advertised unimplemented session capabilities: {caps}")
+            if agent_id in {"claude", "codex"} and (not caps.get("listSessions") or not caps.get("resume") or not caps.get("fork", {}).get("whole")):
+                raise RuntimeError(f"{agent_id} did not advertise native history capabilities: {caps}")
+            if agent_id == "gemini" and (caps.get("listSessions") or caps.get("resume") or caps.get("fork", {}).get("whole")):
+                raise RuntimeError(f"{agent_id} advertised unimplemented session listing: {caps}")
+        auth = send_rpc(connection, mask, 43, json.dumps({
+            "id": 43, "method": "agents.authenticate", "params": {"agentId": "claude", "methodId": "native"},
+        }, separators=(",", ":")).encode())
+        if (auth.get("error") or {}).get("code") != "auth_required":
+            raise RuntimeError(f"agents.authenticate did not fail visibly: {auth}")
+        options = send_rpc(connection, mask, 45, json.dumps({
+            "id": 45, "method": "agents.options", "params": {"agentId": "claude"},
+        }, separators=(",", ":")).encode())
+        if not (options.get("result") or {}).get("needsSession"):
+            raise RuntimeError(f"agents.options hid the session requirement: {options}")
+        voice = send_rpc(connection, mask, 42, b'{"id":42,"method":"voice.status","params":{}}')
+        if "supported" not in (voice.get("result") or {}):
+            raise RuntimeError(f"voice.status missing supported flag: {voice}")
+        transcribe = send_rpc(connection, mask, 46, b'{"id":46,"method":"voice.transcribe","params":{}}')
+        if (transcribe.get("error") or {}).get("code") not in {"bad_request", "unsupported_method"}:
+            raise RuntimeError(f"voice.transcribe did not fail visibly: {transcribe}")
+        spirits = send_rpc(connection, mask, 44, b'{"id":44,"method":"spirits","params":{"action":"list"}}')
+        if not isinstance(spirits.get("result"), list):
+            raise RuntimeError(f"spirits list failed: {spirits}")
+        skills = send_rpc(connection, mask, 47, b'{"id":47,"method":"skills","params":{"path":""}}')
+        if "targets" not in (skills.get("result") or {}):
+            raise RuntimeError(f"skills list failed: {skills}")
+        pairing = send_rpc(connection, mask, 48, b'{"id":48,"method":"remote.createPairing","params":{}}')
+        if (pairing.get("error") or {}).get("code") != "bad_request":
+            raise RuntimeError(f"remote.createPairing did not fail visibly: {pairing}")
+        notify = send_rpc(connection, mask, 49, b'{"id":49,"method":"app.notify","params":{"title":"K","body":"smoke"}}')
+        if "error" in notify:
+            raise RuntimeError(f"app.notify failed: {notify}")
+        terminal = send_rpc(connection, mask, 50, b'{"id":50,"method":"workspace.terminal","params":{}}')
+        if (terminal.get("error") or {}).get("code") != "unsupported_method":
+            raise RuntimeError(f"workspace.terminal did not fail visibly: {terminal}")
         save_path = ROOT / "target/k-desktop-host/smoke-save.txt"
         save_path.parent.mkdir(parents=True, exist_ok=True)
         original = "K save original\n"

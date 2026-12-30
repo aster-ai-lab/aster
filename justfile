@@ -120,9 +120,17 @@ build-koffice *args:
 build-desktop:
     python3 scripts/kact/local.py desktop --build-only
 
-# Build and smoke-test the K Desktop Host transport during the Core migration.
+# Default desktop identity, protocol matrix, and K Host smoke.
+desktop-check:
+    python3 scripts/desktop_shared.py
+    python3.12 scripts/kact/desktop_rpc_matrix.py
+    python3.12 -m unittest scripts.kact.test_desktop_rpc_matrix
+
+# Build and smoke-test the K Desktop Host transport.
 k-desktop-host *args:
     python3.12 scripts/kact/desktop_host.py {{args}}
+    python3.12 scripts/kact/desktop_rpc_matrix.py
+    python3.12 -m unittest scripts.kact.test_desktop_rpc_matrix
 
 [macos]
 build-desktop-release:

@@ -23,8 +23,13 @@ import .http;
 import .data;
 import .acp_runtime;
 import .harnesses;
+import .history;
 import .claude_runtime;
 import .codex_runtime;
+import .window;
+import .voice;
+import .remote;
+import .catalog;
 
 const MAX_FRAME = 33554432;
 const MAX_CLIENTS = 64;
@@ -42,6 +47,7 @@ struct Client {
     socket: i64 = 0,
     authenticated: bool = false,
     hello: bool = false,
+    lan: bool = false,
     subs: Sub[MAX_SUBS] = [Sub { .. }; MAX_SUBS],
 }
 
@@ -243,8 +249,10 @@ fn header_authorized(header: const u8[:], secret: const u8[:], present: bool&) -
     return false;
 }
 
-fn upgrade(socket: i64, header: const u8[:], secret: const u8[:], authenticated: bool&) -> bool {
-    if !desktophttp::origin_ok(header) { return desktophttp::respond_empty(socket, "403 Forbidden") && false; }
+fn upgrade(socket: i64, header: const u8[:], secret: const u8[:], authenticated: bool&, state: const u8[:] = "", lan: bool = false) -> bool {
+    var lan_host: u8[>..] = [];
+    if lan { desktopremote::lan_host(state, lan_host); }
+    if !desktophttp::origin_ok_host(header, lan_host[..]) { return desktophttp::respond_empty(socket, "403 Forbidden") && false; }
     let request, _, found = split_once(header, '\n');
     if !found { return desktophttp::respond(socket, "400 Bad Request", "text/plain; charset=utf-8", "") && false; }
     let method, rest, first = split_once(trim(request), ' ');
@@ -276,7 +284,14 @@ fn upgrade(socket: i64, header: const u8[:], secret: const u8[:], authenticated:
     }
     var auth_header = false;
     authenticated = header_authorized(header, secret, auth_header);
-    if secret.len > 0 && auth_header && !authenticated {
+    if lan {
+        authenticated = false;
+        let auth = desktophttp::header_value(header, "authorization");
+        if starts_with(auth, "Bearer ") && desktopremote::session_ok(state, auth[7..]) { authenticated = true; }
+        if auth.len > 0 && !authenticated {
+            return desktophttp::respond(socket, "401 Unauthorized", "text/plain; charset=utf-8", "") && false;
+        }
+    } else if secret.len > 0 && auth_header && !authenticated {
         return desktophttp::respond(socket, "401 Unauthorized", "text/plain; charset=utf-8", "") && false;
     }
     var accept: u8[>..] = [];
@@ -296,10 +311,27 @@ fn send_text(socket: i64, payload: const u8[:]) -> bool {
     return send_frame(socket, ws::OP_TEXT, payload);
 }
 
+fn reply_rpc_error(sock: i64, id: const u8[:], code: const u8[:], message: const u8[:]) {
+    send_text(sock, str("{\"id\":", id[..], ",\"error\":{\"code\":", value::quoted(code)[..],
+        ",\"message\":", value::quoted(message)[..], "}}"));
+}
+
+fn reply_unsupported(sock: i64, id: const u8[:], method: const u8[:]) {
+    reply_rpc_error(sock, id, "unsupported_method", str(method, " is not available on the K Desktop Host"));
+}
+
+fn unsupported_rpc(method: const u8[:]) -> bool {
+    return method == "providers" || method == "market" ||
+        method == "agents.mentions" || method == "projects.archiveThreads" ||
+        method == "threads.updateQueue" || method == "threads.cancelQueued" ||
+        method == "threads.rollback" || method == "threads.rewindFiles" ||
+        method == "threads.sideQuestion" || method == "workspace.watch" || method == "workspace.terminal";
+}
+
 // Per-connection WebSocket reader thread. Never writes to socket directly after upgrade.
-fn read_loop(socket: i64, header: const u8[:], initial: const u8[:], secret: const u8[:]) {
+fn read_loop(socket: i64, header: const u8[:], initial: const u8[:], secret: const u8[:], state: const u8[:] = "", lan: bool = false) {
     var authenticated = false;
-    if !upgrade(socket, header, secret, authenticated) {
+    if !upgrade(socket, header, secret, authenticated, state, lan) {
         net::close(socket);
         return;
     }
@@ -309,6 +341,7 @@ fn read_loop(socket: i64, header: const u8[:], initial: const u8[:], secret: con
         kind: desktopev::WS_OPENED,
         socket: socket,
         flag: authenticated,
+        extra: if lan { "1" } else { "" },
         mailbox: ack,
         ..
     });
@@ -757,7 +790,11 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
     let params = json::member(req, "params");
     let is_hello = method == "app.hello";
     let session_param = if is_hello { value::text(params, "session") } else { "" };
-    let token_matches = secret.len == 0 || session_param == secret;
+    let token_matches = if hub.clients[cidx].lan {
+        desktopremote::session_ok(state, session_param)
+    } else {
+        secret.len == 0 || session_param == secret
+    };
     if !desktop_policy::rpc_allowed(secret.len > 0, hub.clients[cidx].authenticated, hub.clients[cidx].hello, is_hello, token_matches) {
         if !hub.clients[cidx].hello && !is_hello {
             send_text(sock, str("{\"id\":", id[..], ",\"error\":{\"code\":\"bad_request\",\"message\":\"Call app.hello first\"}}"));
@@ -781,20 +818,38 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
             value::quoted(platform)[..], ",\"product\":", value::quoted(product)[..],
             ",\"hostname\":\"\",\"homeDir\":", value::quoted(workspace)[..],
             ",\"dataDir\":", value::quoted(state)[..],
-            ",\"quickChatDirs\":[],\"builtinAgentIds\":[\"aster\",\"claude\",\"codex\",\"gemini\",\"devin\",\"opencode\",\"cursor\",\"copilot\",\"goose\",\"cline\",\"kimi\",\"qwen-code\",\"droid\",\"amp\",\"auggie\",\"vibe\",\"kilo\",\"grok\",\"deepseek\",\"codebuddy\",\"pi\"],\"manageHost\":true,\"remoteClient\":false,\"core\":\"k\"}}"));
+            ",\"quickChatDirs\":[],\"builtinAgentIds\":[\"aster\",\"claude\",\"codex\",\"gemini\",\"devin\",\"opencode\",\"cursor\",\"copilot\",\"goose\",\"cline\",\"kimi\",\"qwen-code\",\"droid\",\"amp\",\"auggie\",\"vibe\",\"kilo\",\"grok\",\"deepseek\",\"codebuddy\",\"pi\"],\"manageHost\":true,\"remoteClient\":",
+            hub.clients[cidx].lan, ",\"core\":\"k\"}}"));
         return;
     }
     if method == "app.ping" { send_text(sock, str("{\"id\":", id[..], ",\"result\":{}}")); return; }
+    if unsupported_rpc(method) {
+        reply_unsupported(sock, id[..], method);
+        return;
+    }
     if method == "agents.list" || method == "agents.refresh" {
         var out: u8[>..] = [];
         builtin_agents(product, out);
         send_text(sock, str("{\"id\":", id[..], ",\"result\":", out[..], "}"));
         return;
     }
+    if method == "agents.authenticate" {
+        let agent_id = value::text(params, "agentId");
+        if agent_id == "claude" {
+            reply_rpc_error(sock, id[..], "auth_required", "Sign in using Claude Code's native terminal: claude auth login");
+        } else if agent_id == "codex" {
+            reply_rpc_error(sock, id[..], "auth_required", "Sign in using Codex's native terminal: codex login");
+        } else if agent_id.len == 0 {
+            reply_rpc_error(sock, id[..], "bad_request", "Missing agentId");
+        } else {
+            reply_unsupported(sock, id[..], method);
+        }
+        return;
+    }
     if method == "agents.options" {
         let requested_agent = value::text(params, "agentId");
         if requested_agent.len > 0 && requested_agent != "aster" {
-            send_text(sock, str("{\"id\":", id[..], ",\"result\":{\"options\":[],\"commands\":[]}}"));
+            send_text(sock, str("{\"id\":", id[..], ",\"result\":{\"options\":[],\"commands\":[],\"needsSession\":true}}"));
             return;
         }
         let req_cwd = value::text(params, "cwd");
@@ -838,10 +893,6 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
             ",\"hidden\":", value::flag(params, "hidden"), ",\"added\":true,\"threadCount\":0,\"lastActivityAt\":null,\"rootThreadCount\":0,\"lastRootActivityAt\":null}}"));
         return;
     }
-    if method == "projects.archiveThreads" {
-        send_text(sock, str("{\"id\":", id[..], ",\"result\":{\"archived\":0}}"));
-        return;
-    }
     if method == "threads.list" {
         var out = str("{\"threads\":[");
         var seen_ids: u8[>..] = [];
@@ -850,6 +901,7 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
             if hub.threads[i].active && hub.threads[i].native_id.len > 0 {
                 let needle = str("|", hub.threads[i].native_id[..], "|");
                 seen_ids.append(needle[..]);
+                seen_ids.append(str("|", hub.threads[i].agent_id[..], ":", hub.threads[i].native_id[..], "|")[..]);
                 if !first { out.push(','); }
                 first = false;
                 format_live_summary(hub.threads[i], out);
@@ -1059,17 +1111,24 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
         var archived = false;
         var pinned = false;
         var title: u8[>..] = [];
-        if desktopdata::thread_items_array(native, workspace, state, items_arr, dir) {
+        var native_summary: u8[>..] = [];
+        if open_agent != "aster" && desktophistory::find_summary(open_agent, native, native_summary) {
+            if !desktopdata::thread_items_array(native, workspace, state, items_arr, dir, open_agent) {
+                items_arr.append("[]");
+            }
+        } else if desktopdata::thread_items_array(native, workspace, state, items_arr, dir, open_agent) {
             desktopdata::thread_flags(dir, archived, pinned);
             desktopdata::thread_title(dir, title);
         }
         let full_id = str(open_agent, ":", native);
         subscribe_client(hub.clients[cidx], full_id[..], 0);
-        let summary = str("{\"id\":", value::quoted(full_id)[..], ",\"agentId\":", value::quoted(open_agent)[..], ",\"nativeId\":",
+        let summary: u8[>..] = if native_summary.len > 0 { str(native_summary[..]) } else {
+            str("{\"id\":", value::quoted(full_id)[..], ",\"agentId\":", value::quoted(open_agent)[..], ",\"nativeId\":",
             value::quoted(native)[..], ",\"title\":", value::quoted(title)[..], ",\"preview\":null,\"cwd\":",
             value::quoted(workspace)[..], ",\"createdAt\":null,\"updatedAt\":0,\"source\":", value::quoted(open_agent)[..], ",\"origin\":null,",
-            "\"status\":\"idle\",\"live\":false,\"resumable\":", if open_agent == "aster" { "true" } else { "false" }, ",\"parent\":null,\"childCount\":0,\"model\":null,",
-            "\"archived\":", archived, ",\"pinned\":", pinned, ",\"internal\":false,\"unseenFailureId\":null}");
+            "\"status\":\"idle\",\"live\":false,\"resumable\":", if open_agent == "aster" || open_agent == "claude" || open_agent == "codex" { "true" } else { "false" }, ",\"parent\":null,\"childCount\":0,\"model\":null,",
+            "\"archived\":", archived, ",\"pinned\":", pinned, ",\"internal\":false,\"unseenFailureId\":null}")
+        };
         send_text(sock, str("{\"id\":", id[..], ",\"result\":{\"thread\":", summary[..],
             ",\"items\":", items_arr[..], ",\"hasMore\":false,\"seq\":0,\"options\":", opts_arr[..],
             ",\"commands\":[],\"usage\":{\"lastTurn\":null,\"total\":null,\"rateLimits\":[]},\"queue\":[],\"queuePaused\":false}}"));
@@ -1160,7 +1219,7 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
                 }
                 if !claimed && requested_agent == "claude" {
                     cmd_ch = channel::open_bytes(32, 1048576);
-                    let launch = desktopclaude::Launch { slot: slot, cwd: base[..], state: runtime_state, session_id: native, model: tmodel[..], mode: tmode[..], prompt: text[..], cmd_ch: cmd_ch, ready_ch: ready_ch };
+                    let launch = desktopclaude::Launch { slot: slot, cwd: base[..], state: runtime_state, session_id: native, model: tmodel[..], mode: tmode[..], prompt: text[..], resume: desktophistory::exists("claude", native), cmd_ch: cmd_ch, ready_ch: ready_ch };
                     worker = thread_spawn(desktopclaude::session_worker, copy(launch));
                 }
                 if !claimed && requested_agent == "codex" {
@@ -1331,7 +1390,9 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
             return;
         }
         var items: u8[>..] = [];
-        desktopdata::thread_items(native_thread_id(tid), workspace, state, items);
+        let items_sep = find(tid, ":");
+        let items_agent = if items_sep > 0 { tid[..items_sep] } else { "aster" };
+        desktopdata::thread_items(native_thread_id(tid), workspace, state, items, items_agent);
         send_text(sock, str("{\"id\":", id[..], ",\"result\":", items[..], "}"));
         return;
     }
@@ -1370,6 +1431,73 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
         var out: u8[>..] = [];
         desktopdata::thread_raw(native_thread_id(tid), workspace, state, out);
         send_text(sock, str("{\"id\":", id[..], ",\"result\":", out[..], "}"));
+        return;
+    }
+    if method == "threads.fork" {
+        let tid = value::text(params, "threadId");
+        let native = native_thread_id(tid);
+        let sep = find(tid, ":");
+        let agent_id = if sep > 0 { tid[..sep] } else { "aster" };
+        if (agent_id != "claude" && agent_id != "codex") || !desktophistory::exists(agent_id, native) {
+            reply_rpc_error(sock, id[..], "not_resumable", "This thread cannot be forked");
+            return;
+        }
+        var binary: u8[>..] = [];
+        if !desktopharness::resolve_binary(agent_id, binary) {
+            reply_rpc_error(sock, id[..], "agent_unavailable", "Harness is not installed");
+            return;
+        }
+        let slot = alloc_live(hub);
+        if slot < 0 {
+            reply_rpc_error(sock, id[..], "busy", "Too many active threads");
+            return;
+        }
+        var native_id: u8[>..] = [];
+        uuid::format(uuid::v4(), native_id);
+        var cmd_ch = channel::open_bytes(32, 1048576);
+        var ready_ch = channel::open_bytes(1, 512);
+        var worker: i64 = 0;
+        if agent_id == "claude" {
+            let launch = desktopclaude::Launch { slot: slot, cwd: workspace, state: state, session_id: native_id[..], model: "", mode: "default", prompt: "", fork_from: native, cmd_ch: cmd_ch, ready_ch: ready_ch };
+            worker = thread_spawn(desktopclaude::session_worker, copy(launch));
+        } else {
+            let launch = desktopcodex::Launch { slot: slot, cwd: workspace, state: state, session_id: native, model: "", mode: "default", prompt: "", fork: true, cmd_ch: cmd_ch, ready_ch: ready_ch };
+            worker = thread_spawn(desktopcodex::session_worker, copy(launch));
+            var waited = 0;
+            while waited < 15000 {
+                var ready_raw: u8[>..] = [];
+                let got = channel::try_recv(ready_ch, ready_raw);
+                if got < 0 { break; }
+                if got == 1 {
+                    if starts_with(ready_raw, "OK:") && ready_raw.len > 3 {
+                        native_id.clear();
+                        native_id.append(ready_raw[3..]);
+                    }
+                    break;
+                }
+                sleep_ms(20);
+                waited += 20;
+            }
+        }
+        let thread_id = str(agent_id, ":", native_id[..]);
+        hub.threads[slot] = LiveThread {
+            active: true,
+            agent_id: agent_id,
+            turn_state: 0,
+            seq: 0,
+            ordinal: 0,
+            cmd_ch: cmd_ch,
+            worker_thread: worker,
+            acp_alive: true,
+            ..
+        };
+        hub.threads[slot].id.append(thread_id[..]);
+        hub.threads[slot].native_id.append(native_id[..]);
+        hub.threads[slot].cwd.append(workspace);
+        var summary: u8[>..] = [];
+        format_live_summary(hub.threads[slot], summary);
+        send_text(sock, str("{\"id\":", id[..], ",\"result\":{\"thread\":", summary[..], "}}"));
+        broadcast_all(hub, str("{\"event\":\"threads.upserted\",\"data\":{\"threads\":[", summary[..], "]}}")[..]);
         return;
     }
     if method == "threads.update" {
@@ -1595,8 +1723,6 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
         send_text(sock, str("{\"id\":", id[..], ",\"result\":true}"));
         return;
     }
-    if method == "threads.updateQueue" { send_text(sock, str("{\"id\":", id[..], ",\"result\":{}}")); return; }
-    if method == "threads.cancelQueued" { send_text(sock, str("{\"id\":", id[..], ",\"result\":{\"cancelled\":null}}")); return; }
     if method == "threads.acknowledgeFailure" {
         let tid = value::text(params, "threadId");
         let separator = find(tid, ":");
@@ -1700,6 +1826,14 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
         thread_spawn(async_rpc_worker, copy(task));
         return;
     }
+    if method == "workspace.openExternal" {
+        if desktopdata::workspace_open_external(params, workspace, state) {
+            send_text(sock, str("{\"id\":", id[..], ",\"result\":{}}"));
+        } else {
+            reply_rpc_error(sock, id[..], "bad_request", "Unable to open the requested workspace target");
+        }
+        return;
+    }
     if method == "providers.native" {
         let task = AsyncRpcTask { cidx: cidx, id: id[..], method: "providers.native", arg1: "", arg2: "", workspace: workspace, product: product };
         thread_spawn(async_rpc_worker, copy(task));
@@ -1715,18 +1849,144 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
         }
         return;
     }
-    if method == "providers" { send_text(sock, str("{\"id\":", id[..], ",\"result\":[]}")); return; }
-    if method == "skills" || method == "agents.mentions" { send_text(sock, str("{\"id\":", id[..], ",\"result\":{\"targets\":[]}}")); return; }
-    if method == "connectors" { send_text(sock, str("{\"id\":", id[..], ",\"result\":{\"connectors\":[]}}")); return; }
-    if method == "market" { send_text(sock, str("{\"id\":", id[..], ",\"result\":{\"items\":[]}}")); return; }
-    if method == "tasks" { send_text(sock, str("{\"id\":", id[..], ",\"result\":{\"tasks\":[]}}")); return; }
-    if method == "spirits" { send_text(sock, str("{\"id\":", id[..], ",\"result\":[]}")); return; }
-    if method == "remote.status" || method == "remote.set" {
-        send_text(sock, str("{\"id\":", id[..], ",\"result\":{\"enabled\":false,\"port\":0,\"tailscale\":{\"installed\":false,\"running\":false,\"dnsName\":null,\"httpsReady\":false,\"serveUrl\":null},\"externalUrl\":null,\"lanUrl\":null,\"resumeError\":null,\"pairingExpiresAt\":null,\"devices\":[]}}"));
+    if method == "remote.status" {
+        var out: u8[>..] = [];
+        desktopremote::status(state, out);
+        send_text(sock, str("{\"id\":", id[..], ",\"result\":", out[..], "}"));
+        return;
+    }
+    if method == "remote.set" {
+        var out: u8[>..] = [];
+        var message: u8[>..] = [];
+        var port_raw: u8[>..] = [];
+        var port: i64 = 0;
+        if store::read_bounded(config::join_path(state, "desktop-listen-port"), 16, port_raw) {
+            let parsed, ok = parse_int(trim(port_raw));
+            if ok { port = parsed; }
+        }
+        if !desktopremote::set_remote(state, params, port, out, message) {
+            reply_rpc_error(sock, id[..], "bad_request", if message.len > 0 { message[..] } else { "Unable to change remote access" });
+        } else {
+            send_text(sock, str("{\"id\":", id[..], ",\"result\":", out[..], "}"));
+            broadcast_all(hub, str("{\"event\":\"remote.updated\",\"data\":{\"status\":", out[..], "}}")[..]);
+        }
+        return;
+    }
+    if method == "remote.createPairing" {
+        var out: u8[>..] = [];
+        var message: u8[>..] = [];
+        if !desktopremote::create_pairing(state, value::flag(params, "manageHost"), out, message) {
+            reply_rpc_error(sock, id[..], "bad_request", if message.len > 0 { message[..] } else { "Unable to create pairing" });
+        } else {
+            send_text(sock, str("{\"id\":", id[..], ",\"result\":", out[..], "}"));
+        }
+        return;
+    }
+    if method == "remote.revokeDevice" {
+        var out: u8[>..] = [];
+        var message: u8[>..] = [];
+        if !desktopremote::revoke(state, value::text(params, "deviceId"), out, message) {
+            reply_rpc_error(sock, id[..], "bad_request", if message.len > 0 { message[..] } else { "Unable to revoke device" });
+        } else {
+            send_text(sock, str("{\"id\":", id[..], ",\"result\":", out[..], "}"));
+        }
         return;
     }
     if method == "voice.status" {
-        send_text(sock, str("{\"id\":", id[..], ",\"result\":{\"supported\":false,\"installed\":false,\"installing\":false,\"ready\":false,\"mode\":\"uninstalled\",\"modelName\":\"\",\"downloadBytes\":0,\"installedBytes\":0,\"error\":null,\"activeModelId\":\"\",\"models\":[],\"languageHint\":false,\"cleanup\":false}}"));
+        var out: u8[>..] = [];
+        desktopvoice::status(state, out);
+        send_text(sock, str("{\"id\":", id[..], ",\"result\":", out[..], "}"));
+        return;
+    }
+    if method == "voice.uninstall" {
+        var out: u8[>..] = [];
+        if desktopvoice::uninstall(state, value::text(params, "modelId"), out) {
+            send_text(sock, str("{\"id\":", id[..], ",\"result\":", out[..], "}"));
+        } else {
+            reply_rpc_error(sock, id[..], "bad_request", "Unable to uninstall the voice model");
+        }
+        return;
+    }
+    if method == "voice.cleanup" {
+        var out: u8[>..] = [];
+        var message: u8[>..] = [];
+        if desktopvoice::cleanup(state, value::text(params, "text"), out, message) {
+            send_text(sock, str("{\"id\":", id[..], ",\"result\":", out[..], "}"));
+        } else {
+            reply_rpc_error(sock, id[..], "bad_request", if message.len > 0 { message[..] } else { "Voice cleanup failed" });
+        }
+        return;
+    }
+    if method == "voice.warmup" {
+        send_text(sock, str("{\"id\":", id[..], ",\"result\":{}}"));
+        return;
+    }
+    if method == "voice.install" || method == "voice.transcribe" {
+        let task = AsyncRpcTask { cidx: cidx, id: id[..], method: method, arg1: payload, arg2: "", workspace: workspace, product: product, state: state };
+        thread_spawn(async_rpc_worker, copy(task));
+        return;
+    }
+    if method == "skills" {
+        var out: u8[>..] = [];
+        desktopcatalog::skills(value::text(params, "path"), out);
+        send_text(sock, str("{\"id\":", id[..], ",\"result\":", out[..], "}"));
+        return;
+    }
+    if method == "spirits" {
+        var out: u8[>..] = [];
+        var message: u8[>..] = [];
+        if desktopcatalog::spirits(state, params, out, message) {
+            send_text(sock, str("{\"id\":", id[..], ",\"result\":", out[..], "}"));
+        } else {
+            reply_rpc_error(sock, id[..], "bad_request", if message.len > 0 { message[..] } else { "Invalid spirit" });
+        }
+        return;
+    }
+    if method == "tasks" {
+        var out: u8[>..] = [];
+        var message: u8[>..] = [];
+        if desktopcatalog::tasks(state, params, out, message) {
+            send_text(sock, str("{\"id\":", id[..], ",\"result\":", out[..], "}"));
+        } else {
+            reply_rpc_error(sock, id[..], "bad_request", if message.len > 0 { message[..] } else { "Invalid task" });
+        }
+        return;
+    }
+    if method == "connectors" {
+        var out: u8[>..] = [];
+        desktopcatalog::connectors(out);
+        send_text(sock, str("{\"id\":", id[..], ",\"result\":", out[..], "}"));
+        return;
+    }
+    if method == "app.notify" || method == "app.setBadge" || method == "app.presence" {
+        var extra: u8[>..] = [];
+        if method == "app.notify" {
+            format(extra, "\"title\":", value::quoted(value::text(params, "title"))[..],
+                ",\"body\":", value::quoted(value::text(params, "body"))[..]);
+            if value::text(params, "threadId").len > 0 {
+                extra.append(",\"threadId\":"); extra.append(value::quoted(value::text(params, "threadId")));
+            }
+        } else if method == "app.setBadge" {
+            format(extra, "\"count\":", value::number(params, "count", 0));
+        } else {
+            format(extra, "\"visible\":", value::flag(params, "visible"));
+        }
+        var out: u8[>..] = [];
+        let window_method = if method == "app.notify" { "notify" } else if method == "app.setBadge" { "badge" } else { "presence" };
+        if desktopwindow::bridge_ready() {
+            if desktopwindow::request(window_method, extra[..], 5000, out) {
+                send_text(sock, str("{\"id\":", id[..], ",\"result\":{}}"));
+            } else {
+                reply_rpc_error(sock, id[..], "internal", if out.len > 0 { out[..] } else { "Desktop window request failed" });
+            }
+        } else {
+            send_text(sock, str("{\"id\":", id[..], ",\"result\":{}}"));
+        }
+        return;
+    }
+    if method == "app.checkUpdate" || method == "app.installUpdate" {
+        let task = AsyncRpcTask { cidx: cidx, id: id[..], method: method, arg1: "", arg2: "", workspace: workspace, product: product, state: state };
+        thread_spawn(async_rpc_worker, copy(task));
         return;
     }
     if method == "storage.status" {
@@ -1758,10 +2018,6 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
         send_text(sock, str("{\"id\":", id[..], ",\"result\":{\"available\":false,\"publicKey\":null,\"subscribed\":false}}"));
         return;
     }
-    if method == "workspace.watch" || method == "app.presence" || method == "app.setBadge" || method == "app.notify" || method == "voice.warmup" {
-        send_text(sock, str("{\"id\":", id[..], ",\"result\":{}}"));
-        return;
-    }
     if method == "app.checkUpdate" {
         send_text(sock, str("{\"id\":", id[..], ",\"result\":{\"currentVersion\":\"9.5.2\",\"latestVersion\":null,\"available\":false,\"canAutoInstall\":false,\"releaseUrl\":null,\"notes\":null,\"publishedAt\":null}}"));
         return;
@@ -1773,7 +2029,7 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
         handle_koffice_rpc(ko, ko_peer, sock, kid[..], km[..], kp[..], workspace, state);
         return;
     }
-    send_text(sock, str("{\"id\":", id[..], ",\"error\":{\"code\":\"not_found\",\"message\":\"Unknown RPC method\"}}"));
+    reply_rpc_error(sock, id[..], "not_found", "Unknown desktop RPC method");
 }
 
 fn handle_koffice_rpc(ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, sock: i64,
@@ -2268,6 +2524,7 @@ struct AsyncRpcTask {
     arg2: u8[],
     workspace: u8[],
     product: u8[],
+    state: u8[] = "",
 }
 
 thread_fn async_rpc_worker(task: AsyncRpcTask) {
@@ -2297,6 +2554,38 @@ thread_fn async_rpc_worker(task: AsyncRpcTask) {
     } else if task.method[..] == "providers.native" {
         desktopdata::providers_native(task.workspace[..], task.product[..], out);
         format(payload, "{\"id\":", task.id[..], ",\"result\":", out[..], "}");
+    } else if task.method[..] == "voice.install" || task.method[..] == "voice.transcribe" {
+        var nodes: json::Node[>..] = [];
+        var decoded: u8[>..] = [];
+        let req, err = json::parse(task.arg1, nodes, decoded);
+        let params = if err.len == 0 { json::member(req, "params") } else { json::member(req, "missing") };
+        var message: u8[>..] = [];
+        var ok = false;
+        if task.method[..] == "voice.install" {
+            var model_id: u8[>..] = [];
+            model_id.append(value::text(params, "modelId"));
+            ok = desktopvoice::install(task.state[..], model_id[..], out, message);
+        } else {
+            ok = desktopvoice::transcribe(task.state[..], params, out, message);
+        }
+        if ok {
+            format(payload, "{\"id\":", task.id[..], ",\"result\":", out[..], "}");
+        } else {
+            format(payload, "{\"id\":", task.id[..], ",\"error\":{\"code\":\"bad_request\",\"message\":",
+                value::quoted(if message.len > 0 { message[..] } else { "Voice request failed" })[..], "}}");
+        }
+    } else if task.method[..] == "app.checkUpdate" {
+        if desktopwindow::bridge_ready() && desktopwindow::request("checkUpdate", "", 60000, out) {
+            format(payload, "{\"id\":", task.id[..], ",\"result\":", out[..], "}");
+        } else {
+            format(payload, "{\"id\":", task.id[..], ",\"result\":{\"currentVersion\":\"9.5.2\",\"latestVersion\":null,\"available\":false,\"canAutoInstall\":false,\"releaseUrl\":null,\"notes\":null,\"publishedAt\":null}}");
+        }
+    } else if task.method[..] == "app.installUpdate" {
+        if desktopwindow::bridge_ready() && desktopwindow::request("installUpdate", "", 120000, out) {
+            format(payload, "{\"id\":", task.id[..], ",\"result\":", out[..], "}");
+        } else {
+            format(payload, "{\"id\":", task.id[..], ",\"error\":{\"code\":\"unsupported_method\",\"message\":\"app.installUpdate requires the desktop window\"}}");
+        }
     } else {
         return;
     }
@@ -2328,6 +2617,7 @@ fn event_loop(workspace: const u8[:], state: const u8[:], product: const u8[:], 
                             socket: ev.socket,
                             authenticated: ev.flag,
                             hello: false,
+                            lan: ev.extra[..] == "1",
                             ..
                         };
                         hub.active_clients++;

@@ -21,6 +21,8 @@ import aster_core.process;
 import aster_core.value;
 import .policy;
 import .acp_runtime;
+import .harnesses;
+import .history;
 
 fn epoch_ms(item: json::Node?, key: const u8[:]) -> i64 {
     let raw = value::text(item, key);
@@ -196,6 +198,7 @@ fn list_threads_into(cwd: const u8[:], state: const u8[:], seen_ids: u8[>..]&, f
     if ws_state[..] != state {
         append_listed_store(ws_state, cwd, state, seen_ids, first, out);
     }
+    desktophistory::list_into(seen_ids, first, out, cwd);
 }
 
 fn list_threads(cwd: const u8[:], state: const u8[:], out: u8[>..]&) -> bool {
@@ -207,8 +210,11 @@ fn list_threads(cwd: const u8[:], state: const u8[:], out: u8[>..]&) -> bool {
     return true;
 }
 
-fn thread_items_array(native: const u8[:], cwd: const u8[:], state: const u8[:], out: u8[>..]&, dir_out: u8[>..]&) -> bool {
+fn thread_items_array(native: const u8[:], cwd: const u8[:], state: const u8[:], out: u8[>..]&, dir_out: u8[>..]&, agent: const u8[:] = "aster") -> bool {
     dir_out.clear();
+    if agent != "aster" {
+        return desktophistory::items_array(agent, native, out);
+    }
     if !locate_session_dir(state, cwd, native, dir_out) || dir_out.len == 0 {
         out.append("[]");
         return false;
@@ -234,7 +240,10 @@ fn thread_items_array(native: const u8[:], cwd: const u8[:], state: const u8[:],
     return true;
 }
 
-fn thread_items(native: const u8[:], cwd: const u8[:], state: const u8[:], out: u8[>..]&) -> bool {
+fn thread_items(native: const u8[:], cwd: const u8[:], state: const u8[:], out: u8[>..]&, agent: const u8[:] = "aster") -> bool {
+    if agent != "aster" {
+        return desktophistory::items_wrap(agent, native, out);
+    }
     var dir: u8[>..] = [];
     if !locate_session_dir(state, cwd, native, dir) || dir.len == 0 {
         out.append("{\"items\":[],\"hasMore\":false}");
@@ -563,14 +572,21 @@ fn settings_get(state: const u8[:], out: u8[>..]&) {
     var auto_title = false;
     var voice_model: u8[>..] = [];
     read_settings_patches(state, idle, close, timeout, port, resume, editor, notifications, auto_title, voice_model);
+    var endpoint: u8[>..] = [];
+    var cleanup: u8[>..] = [];
+    voice_urls(state, endpoint, cleanup);
     let editor_json: u8[>..] = if editor.len > 0 { value::quoted(editor)[..] } else { str("null") };
     let model_json: u8[>..] = if voice_model.len > 0 { value::quoted(voice_model)[..] } else { str("null") };
+    let endpoint_json: u8[>..] = if endpoint.len > 0 { value::quoted(endpoint)[..] } else { str("null") };
+    let cleanup_json: u8[>..] = if cleanup.len > 0 { value::quoted(cleanup)[..] } else { str("null") };
     out.append(str("{\"agents\":{},\"customAcpAgents\":[],\"idleReleaseMinutes\":", idle,
         ",\"closeToTray\":", close, ",\"confirmationTimeoutSecs\":", timeout, ",\"port\":", port,
         ",\"remoteResume\":", resume, ",\"externalEditor\":", editor_json[..],
         ",\"notificationsEnabled\":", notifications,
         ",\"notifications\":{\"mode\":\"native\",\"onComplete\":true,\"onInput\":true,\"onError\":true,\"backgroundOnly\":false,\"badgeEnabled\":true,\"badgeScope\":\"all\",\"badgeClear\":\"onOpen\"},\"voice\":{\"modelId\":", model_json[..],
-        ",\"language\":null,\"terms\":[],\"developerTerms\":true,\"removeFillers\":true,\"endpointUrl\":null,\"endpointModel\":null,\"cleanupUrl\":null,\"cleanupModel\":null,\"cleanupInstructions\":null},\"autoTitle\":", auto_title, "}"));
+        ",\"language\":null,\"terms\":[],\"developerTerms\":true,\"removeFillers\":true,\"endpointUrl\":",
+        endpoint_json[..], ",\"endpointModel\":null,\"cleanupUrl\":", cleanup_json[..],
+        ",\"cleanupModel\":null,\"cleanupInstructions\":null},\"autoTitle\":", auto_title, "}"));
 }
 
 fn settings_update(payload: const u8[:], state: const u8[:], out: u8[>..]&) -> bool {
@@ -609,6 +625,43 @@ fn prefs_set(state: const u8[:], params: json::Node?) -> bool {
 // Desktop-only folders are kept in a small host-owned record. The K host uses
 // the selected quick-chat folder for future storage operations while retaining
 // the main data directory as the authority for settings and agent state.
+fn storage_paths(state: const u8[:], quick: u8[>..]&, voice: u8[>..]&) {
+    storage_config(state, quick, voice);
+}
+
+fn voice_model_id(state: const u8[:], out: u8[>..]&) {
+    out.clear();
+    var idle: i64 = 30;
+    var close = true;
+    var timeout: i64 = 1800;
+    var port: i64 = 0;
+    var resume = false;
+    var editor: u8[>..] = [];
+    var notifications = true;
+    var auto_title = false;
+    var voice_model: u8[>..] = [];
+    read_settings_patches(state, idle, close, timeout, port, resume, editor, notifications, auto_title, voice_model);
+    out.append(voice_model[..]);
+}
+
+fn voice_urls(state: const u8[:], endpoint: u8[>..]&, cleanup: u8[>..]&) {
+    endpoint.clear();
+    cleanup.clear();
+    var raw: u8[>..] = [];
+    if !store::read_bounded(config::join_path(state, "desktop-settings.jsonl"), 1048576, raw) { return; }
+    for line in split(raw, '\n') {
+        if line.len == 0 { continue; }
+        var nodes: json::Node[>..] = [];
+        var decoded: u8[>..] = [];
+        let request, issue = json::parse(line, nodes, decoded);
+        if issue.len != 0 { continue; }
+        let voice = json::member(json::member(json::member(request, "params"), "patch"), "voice");
+        if !voice { continue; }
+        if json::member(voice, "endpointUrl") { endpoint.clear(); endpoint.append(value::text(voice, "endpointUrl")); }
+        if json::member(voice, "cleanupUrl") { cleanup.clear(); cleanup.append(value::text(voice, "cleanupUrl")); }
+    }
+}
+
 fn storage_config(state: const u8[:], quick: u8[>..]&, voice: u8[>..]&) {
     var raw: u8[>..] = [];
     if !store::read_bounded(config::join_path(state, "desktop-storage.json"), 65536, raw) { return; }
@@ -1088,4 +1141,129 @@ fn providers_native(cwd: const u8[:], product: const u8[:], out: u8[>..]&) -> bo
     if code != 0 || stdout.len == 0 { out.append("[]"); return true; }
     out.append(trim(stdout));
     return true;
+}
+
+fn host_windows() -> bool {
+    var platform: u8[>..] = [];
+    return host_os(platform) && platform[..] == "windows";
+}
+
+fn launch_open(argv: const u8[:], cwd: const u8[:]) -> bool {
+    var stdout: u8[>..] = [];
+    var stderr: u8[>..] = [];
+    return process::run(argv, cwd, " ", 8000, 65536, sync::cancel_token_none(), stdout, stderr) == 0;
+}
+
+fn executable_name(file: const u8[:]) -> bool {
+    var lower = str(file);
+    to_lower(lower[..]);
+    return ends_with(lower, ".exe") || ends_with(lower, ".bat") || ends_with(lower, ".cmd") ||
+        ends_with(lower, ".com") || ends_with(lower, ".msi") || ends_with(lower, ".ps1") ||
+        ends_with(lower, ".vbs") || ends_with(lower, ".js") || ends_with(lower, ".lnk") ||
+        ends_with(lower, ".scr") || ends_with(lower, ".app") || ends_with(lower, ".command") ||
+        ends_with(lower, ".sh") || ends_with(lower, ".desktop") || ends_with(lower, ".run");
+}
+
+fn resolve_open_target(params: json::Node?, workspace: const u8[:], cwd_out: u8[>..]&, path_out: u8[>..]&) -> bool {
+    cwd_out.clear(); path_out.clear();
+    let raw_cwd = value::text(params, "cwd");
+    let raw_path = value::text(params, "path");
+    if raw_cwd.len == 0 && raw_path.len == 0 { return false; }
+    if raw_cwd.len > 0 {
+        var resolved_cwd: u8[>..] = [];
+        if contains(raw_cwd, 0) || !realpath(raw_cwd, resolved_cwd) || stat_kind(resolved_cwd, false) != 2 { return false; }
+        cwd_out.append(resolved_cwd[..]);
+    }
+    if raw_path.len == 0 { return cwd_out.len > 0; }
+    if contains(raw_path, 0) || raw_path.len > 4096 { return false; }
+    var candidate: u8[>..] = [];
+    if path::is_abs(raw_path) { candidate.append(raw_path); }
+    else if cwd_out.len > 0 { candidate.append(config::join_path(cwd_out[..], raw_path)); }
+    else { return false; }
+    var resolved: u8[>..] = [];
+    if !realpath(candidate, resolved) { return false; }
+    if cwd_out.len > 0 && !within_root(cwd_out[..], resolved[..]) { return false; }
+    if cwd_out.len == 0 {
+        if stat_kind(resolved, false) == 2 { cwd_out.append(resolved[..]); }
+        else { cwd_out.append(path::dir(resolved)); }
+    }
+    path_out.append(resolved[..]);
+    return cwd_out.len > 0;
+}
+
+fn preferred_editor(state: const u8[:], out: u8[>..]&) {
+    out.clear();
+    var raw: u8[>..] = [];
+    if store::read_bounded(config::join_path(state, "desktop-prefs.json"), 1048576, raw) && raw.len > 1 {
+        var nodes: json::Node[>..] = [];
+        var buf: u8[>..] = [];
+        let parsed, err = json::parse(raw, nodes, buf);
+        if err.len == 0 {
+            let local = json::member(parsed, "local");
+            let editor = value::text(if local { local } else { parsed }, "externalEditor");
+            if editor.len > 0 { out.append(editor); return; }
+        }
+    }
+    out.append("auto");
+}
+
+fn workspace_open_external(params: json::Node?, workspace: const u8[:], state: const u8[:]) -> bool {
+    let target = value::text(params, "target");
+    if target != "folder" && target != "terminal" && target != "editor" { return false; }
+    var cwd: u8[>..] = [];
+    var resolved: u8[>..] = [];
+    if !resolve_open_target(params, workspace, cwd, resolved) { return false; }
+    let windows = host_windows();
+    var platform: u8[>..] = [];
+    host_os(platform);
+    if target == "folder" {
+        if resolved.len > 0 && stat_kind(resolved, false) == 1 {
+            if windows { return launch_open(str("explorer.exe\0/select,", resolved[..], "\0"), cwd[..]); }
+            if platform[..] == "darwin" { return launch_open(str("open\0-R\0", resolved[..], "\0"), cwd[..]); }
+            return launch_open(str("xdg-open\0", path::dir(resolved), "\0"), cwd[..]);
+        }
+        let folder = if resolved.len > 0 && stat_kind(resolved, false) == 2 { resolved[..] } else { cwd[..] };
+        if windows { return launch_open(str("explorer.exe\0", folder, "\0"), cwd[..]); }
+        if platform[..] == "darwin" { return launch_open(str("open\0", folder, "\0"), cwd[..]); }
+        return launch_open(str("xdg-open\0", folder, "\0"), cwd[..]);
+    }
+    if target == "terminal" {
+        if windows {
+            if launch_open(str("wt.exe\0-d\0", cwd[..], "\0"), cwd[..]) { return true; }
+            return launch_open(str("powershell.exe\0\0"), cwd[..]);
+        }
+        if platform[..] == "darwin" { return launch_open(str("open\0-a\0Terminal\0", cwd[..], "\0"), cwd[..]); }
+        if launch_open(str("x-terminal-emulator\0\0"), cwd[..]) { return true; }
+        if launch_open(str("gnome-terminal\0--working-directory\0", cwd[..], "\0"), cwd[..]) { return true; }
+        return launch_open(str("xterm\0\0"), cwd[..]);
+    }
+    var editor_pref: u8[>..] = [];
+    preferred_editor(state, editor_pref);
+    let open_path = if resolved.len > 0 { resolved[..] } else { cwd[..] };
+    let names: u8[>..] = if editor_pref[..] == "cursor" { str("cursor") }
+        else if editor_pref[..] == "code" { str("code") }
+        else if editor_pref[..] == "zed" { str("zed") }
+        else if editor_pref[..] == "system" { str("") }
+        else { str("cursor code zed") };
+    for name in split(names[..], ' ') {
+        if name.len == 0 { continue; }
+        var program: u8[>..] = [];
+        if !desktopharness::find_on_path(name, program) { continue; }
+        var argv: u8[>..] = [];
+        argv.append(program[..]); argv.push(0);
+        if stat_kind(open_path, false) == 1 && name != "zed" {
+            argv.append("-g\0");
+            let line = value::number(params, "line", 0);
+            if line > 0 { argv.append(str(open_path, ":", line, "\0")); }
+            else { argv.append(open_path); argv.push(0); }
+        } else {
+            argv.append(open_path); argv.push(0);
+        }
+        if launch_open(argv[..], cwd[..]) { return true; }
+    }
+    if stat_kind(open_path, false) == 2 { return false; }
+    if executable_name(open_path) { return false; }
+    if windows { return launch_open(str("explorer.exe\0", open_path, "\0"), cwd[..]); }
+    if platform[..] == "darwin" { return launch_open(str("open\0", open_path, "\0"), cwd[..]); }
+    return launch_open(str("xdg-open\0", open_path, "\0"), cwd[..]);
 }

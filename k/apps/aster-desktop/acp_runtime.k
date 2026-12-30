@@ -17,6 +17,7 @@ import aster_core.store_files;
 import aster_core.value;
 import .events;
 import .harnesses;
+import .computer;
 
 struct Launch {
     slot: i64,
@@ -317,7 +318,9 @@ fn run_prompt_turn(slot: i64, peer: rpc::Peer&, session_id: const u8[:], prompt_
         } else {
             str("{\"jsonrpc\":\"2.0\",\"id\":", prompt_id,
                 ",\"method\":\"session/prompt\",\"params\":{\"sessionId\":", value::quoted(session_id)[..],
-                ",\"prompt\":[{\"type\":\"text\",\"text\":", value::quoted(prompt_text)[..], "}]}}")
+                ",\"prompt\":[{\"type\":\"text\",\"text\":", value::quoted(prompt_text)[..], "}]",
+                if desktopcomputer::bridge_ready() { ",\"_meta\":{\"aster/computerUse\":true}" } else { "" },
+                "}}")
         };
         if !send_acp(slot, peer, msg[..]) {
             desktopev::post(desktopev::HostEvent { kind: desktopev::ACP_ERROR, slot: slot, data: "Failed to send prompt to K ACP", .. });
@@ -372,7 +375,12 @@ fn run_prompt_turn(slot: i64, peer: rpc::Peer&, session_id: const u8[:], prompt_
             if rpc_id {
                 let id_json = value::encode(rpc_id);
                 let params = json::member(packet, "params");
-                if method == "session/request_permission" {
+                if method == "_aster/computer_use" {
+                    var result: u8[>..] = [];
+                    desktopcomputer::request(params, auto_approve, result);
+                    let reply = str("{\"jsonrpc\":\"2.0\",\"id\":", id_json[..], ",\"result\":", result[..], "}");
+                    send_acp(slot, peer, reply[..]);
+                } else if method == "session/request_permission" {
                     if auto_approve {
                         var chosen: u8[>..] = [];
                         let reply = if first_allow_option(params, chosen) {
@@ -515,8 +523,11 @@ fn spawn_named_acp_peer(agent_id: const u8[:], cwd: const u8[:], state: const u8
 
 fn initialize_peer(slot: i64, peer: rpc::Peer&, product: const u8[:]) -> bool {
     let client_name = if product == "ToWork" { "towork" } else { "aster" };
+    let computer_meta = if desktopcomputer::bridge_ready() {
+        ",\"_meta\":{\"aster/computerUsePerTurn\":true,\"aster/computerUseLocalApproval\":true}"
+    } else { "" };
     let init = str("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":1,\"clientCapabilities\":{},\"clientInfo\":{\"name\":",
-        value::quoted(client_name)[..], ",\"version\":\"9.5.2\"}}}");
+        value::quoted(client_name)[..], ",\"version\":\"9.5.2\"}", computer_meta, "}}");
     var resp: u8[>..] = [];
     if slot >= 0 {
         return send_acp(slot, peer, init[..]) && wait_reply_id(slot, peer, 1, resp);
@@ -583,7 +594,9 @@ fn drive_initialized_peer(peer: rpc::Peer&, slot: i64, cwd: const u8[:], initial
             pipelined_prompt_id = req_id; req_id++;
             let pmsg = str("{\"jsonrpc\":\"2.0\",\"id\":", pipelined_prompt_id,
                 ",\"method\":\"session/prompt\",\"params\":{\"sessionId\":", value::quoted(initial_session_id)[..],
-                ",\"prompt\":[{\"type\":\"text\",\"text\":", value::quoted(prompt)[..], "}]}}");
+                ",\"prompt\":[{\"type\":\"text\",\"text\":", value::quoted(prompt)[..], "}]",
+                if desktopcomputer::bridge_ready() { ",\"_meta\":{\"aster/computerUse\":true}" } else { "" },
+                "}}");
             if !send_acp(slot, peer, pmsg[..]) { pipelined_prompt_id = 0; }
         }
         if !wait_reply_id(slot, peer, cid, resp) {

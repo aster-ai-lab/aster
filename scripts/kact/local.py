@@ -76,6 +76,11 @@ def validate_local(pair, inputs, pin):
 
 
 def desktop(app, agent, build_only):
+    subprocess.run(
+        [sys.executable, str(ROOT / "scripts/kact/desktop_rpc_matrix.py")],
+        cwd=ROOT,
+        check=True,
+    )
     root = ROOT / "apps" / app
     towork = app == "work"
     for command in (["install", "--frozen-lockfile"], ["build"]):

@@ -2,7 +2,7 @@
 
 `apps/aster-acp/main.k` 是标准输入输出服务入口。`packages/aster_core` 负责对话、模型、计划、执行、授权、会话、记忆和工具。应用层持有 ACP 会话与调度状态，工作线程经队列回传事件。会话目录中保留 Aster 的事实日志、快照和预写日志。跨版本恢复由同一目录上的双向切换测试验收。
 
-TUI 的生产依赖检查会拒绝 Rust 的 `aster-core` 和 `aster-acp`。Desktop 和 ToWork 保留 React 与 Tauri 窗口层，新增 K Desktop Host 作为可验证的核心进程。Host 通过独立的 `ASTER_K_DESKTOP_HOST` 或 `TOWORK_K_DESKTOP_HOST` 环境变量接入，Aster 与 ToWork 使用独立 token、品牌字段和数据目录。完整 RPC 面覆盖前，默认桌面入口仍保留 Rust 回退路径。
+TUI 的生产依赖检查会拒绝 Rust 的 `aster-core` 和 `aster-acp`。Desktop 和 ToWork 保留 React 与 Tauri 窗口层，默认核心进程是 K Desktop Host。Host 通过独立的 `ASTER_K_DESKTOP_HOST` 或 `TOWORK_K_DESKTOP_HOST` 环境变量接入，也可使用发行包内的 `aster-desktop-host`。找不到 Host 时窗口层直接失败，不再回退到 Rust `aster-core`。Tauri 壳不再链接 `aster-core`。Aster 与 ToWork 使用独立 token、品牌字段和数据目录。
 
 ## 本地默认入口
 
@@ -26,7 +26,7 @@ ASTER_K_DESKTOP_HOST="$PWD/target/k-desktop-host/aster-desktop-host" just deskto
 TOWORK_K_DESKTOP_HOST="$PWD/target/k-desktop-host/aster-desktop-host" just towork
 ```
 
-两条命令分别使用 Aster 和 ToWork 的 token、品牌标识及 `.aster`、`.towork` 数据目录。Host 目前覆盖认证、握手、agent 清单、项目清单和会话清单等迁移中的 RPC，完整桌面协议迁移完成前请保留 Rust 回退路径。
+两条命令分别使用 Aster 和 ToWork 的 token、品牌标识及 `.aster`、`.towork` 数据目录。默认 `just desktop` / `just towork` 会构建并捆绑该 Host。尚未实现的协议方法返回 `unsupported_method`。默认桌面检查走 `just desktop-check` 与 `python3.12 scripts/kact/desktop_rpc_matrix.py`。Host 只读列出 Claude / Codex 本机会话，`workspace.openExternal` 按文件夹、终端或编辑器打开工作区路径。Computer Use 仅在窗口层提供回环桥时接通。语音安装、局域网配对、通知和更新检查由 Host 与窗口桥承接。
 
 ## 纯 K 终端候选
 
@@ -46,7 +46,7 @@ target/k-tui-local/bin/aster
 
 ## 发布入口与兼容边界
 
-K 编译器冻结的 `k.lock` 提供后端版本，构建时要求它和 `k.kcl` 一致。根目录 Cargo 默认仅选择终端客户端，正式 CLI 使用 `scripts/kact/release_cli.py` 构建匹配的 K 后端。K Desktop Host 使用 `just k-desktop-host smoke` 构建并验证传输层，正式桌面归档仍需补齐完整 RPC 面和对应的嵌入资源打包。
+K 编译器冻结的 `k.lock` 提供后端版本，构建时要求它和 `k.kcl` 一致。根目录 Cargo 默认仅选择终端客户端，正式 CLI 使用 `scripts/kact/release_cli.py` 构建匹配的 K 后端。K Desktop Host 使用 `just k-desktop-host smoke` 构建并验证传输层、协议对照和壳层不再链接 `aster-core`。正式桌面归档仍需补齐尚未实现的 RPC 面。
 
 独立 ACP 归档使用 `python3 scripts/kact/release_acp.py macos --output target/k-acp-release`。输出目录必须是新目录。按本机平台选择 `macos`、`windows`、`linux`、`linux-musl` 或 `linux-musl-arm64`。独立归档只交付一个程序，使用 `aster-k-acp-v1` 构建标识。CLI 配对使用 `aster-cli-pair-v1`，离线开发候选使用 `aster-k-candidate-v1`。三者不能互换。实际发布需遵守[发布治理](../docs/release-governance.md)。
 
