@@ -75,6 +75,34 @@ struct Imports {
     quark: bool = false,
 }
 
+fn env_flag(key: const u8[:]) -> bool {
+    var value: u8[>..] = [];
+    if !env(key, value) { return false; }
+    to_lower(value[..]);
+    let flag = trim(value[..]);
+    return flag == "1" || flag == "yes" || flag == "true" || flag == "on";
+}
+
+// Account isolation removes inherited credentials and account homes from ACP
+// child processes. Keep this list closed so new environment variables do not
+// become an implicit credential channel.
+fn strict_isolation_env_key(key: const u8[:]) -> bool {
+    for name in [
+        "TOWORK_HOME", "TOWORK_ACL", "ASTER_STATE_HOME",
+        "ASTERX_HOME", "CODEX_HOME", "ASTER_GROK_HOME", "GROK_HOME",
+        "ASTER_CURSOR_HOME", "CURSOR_HOME", "ASTER_CURSOR_TOKEN_FILE",
+        "ASTER_QUARK_CDP_URL", "ASTER_PREFER_QUARK", "CURSOR_API_ENDPOINT",
+        "ASTER_CONFIG", "ASTER_LOG_FILE", "ASTER_LOG_DIR",
+        "ASTER_API_KEY", "TOWORK_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY",
+        "GEMINI_API_KEY", "XAI_API_KEY", "DEEPSEEK_API_KEY", "KIMI_API_KEY",
+        "MOONSHOT_API_KEY", "OPENROUTER_API_KEY", "MINIMAX_API_KEY", "ZHIPU_API_KEY",
+        "GROQ_API_KEY", "TOGETHER_API_KEY", "AZURE_OPENAI_API_KEY",
+        "HOME", "USERPROFILE", "NODE_EXTRA_CA_CERTS", "ASTER_STRICT_ISOLATION",
+        "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy"
+    ] { if key == name { return true; } }
+    return false;
+}
+
 fn opt_in(imports: Imports&, name: const u8[:]) -> bool {
     if name == "cursor" { imports.cursor = true; }
     else if name == "grok" { imports.grok = true; }
@@ -135,10 +163,17 @@ root struct Catalog {
     dropped: u8[>..] = [],
     configured_only: bool = false,
     deny_imports: bool = false,
+    strict_isolation: bool = false,
     semantic: bool = false,
     desktop: bool = false,
     max_tool_rounds: i64 = 0,
     current: i64 = -1,
+}
+
+fn enable_strict_isolation(cat: Catalog&) {
+    cat.strict_isolation = true;
+    cat.deny_imports = true;
+    cat.imports = Imports { .. };
 }
 
 fn clean(s: const u8[:]) -> bool {
@@ -609,7 +644,9 @@ fn state(cat: const Catalog&, selected: i64, effort: const u8[:] = "") -> u8[>..
             if source.len > 0 { source } else { "configured" }, host);
         result.push('}');
     }
-    result.append("]}");
+    if cat.strict_isolation {
+        result.append("],\"accountImportPolicy\":\"isolated\"}");
+    } else { result.append("]}"); }
     return result;
 }
 
@@ -703,6 +740,7 @@ fn load(cat: Catalog&, workspace: const u8[:], config_file: const u8[:], overlay
     for overlay in overlays {
         if !load_file(cat, overlay, true) { cat.error.append("Invalid trusted configuration overlay"); return; }
     }
+    if cat.strict_isolation { cat.deny_imports = true; }
     if cat.deny_imports { cat.imports = Imports { .. }; }
     var selected: u8[>..] = [];
     if env("ASTER_DEFAULT_MODEL", selected) && selected.len > 0 {

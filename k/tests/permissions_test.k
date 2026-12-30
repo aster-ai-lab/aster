@@ -1,6 +1,8 @@
 import std;
 import aster_core;
 import json;
+import channel;
+import sync;
 
 fn test_context_usage_uses_latest_prompt_and_rounds() {
     assert(config::usage_percent(0, 128000) == 0);
@@ -79,6 +81,14 @@ fn test_repeated_read_budget() {
     assert(policy::repeated_observation(3, 1) == 2);
 }
 
+fn test_partial_snapshot_success_clears_refusal_progress() {
+    assert(policy::clears_refusal_after_success(true, true, true));
+    assert(policy::clears_refusal_after_success(true, true, false));
+    assert(policy::clears_refusal_after_success(true, false, false));
+    assert(!policy::clears_refusal_after_success(false, true, true));
+    assert(!policy::clears_refusal_after_success(true, false, true));
+}
+
 fn test_context_threshold() {
     assert(policy::near_context_limit(16384, 14000));
     assert(!policy::near_context_limit(16384, 4096));
@@ -93,6 +103,40 @@ fn test_hard_denial_is_independent_of_approval_mode() {
     for safe in ["printf 'rm -rf /'", "test -f build/file", "git status", "cat data > out", "rm -rf build/tmp", "echo hello > /dev/null"] {
         assert(shell_risk::refusal(safe).len == 0);
     }
+}
+
+fn test_yolo_keeps_builtin_file_tools_inside_workspace() {
+    var run = agent::Run { owner: 1, session: "scope", workspace: "/tmp", client_workspace: "/tmp", root: "", directory: "",
+        model: config::Model { .. }, provider: config::Provider { .. }, role: "", mode: 3,
+        cancel: sync::cancel_token_none(), replies: channel::ByteChannel { id: 0 }, .. };
+    let names: const u8[:][6] = ["ls", "read", "search", "write", "edit", "patch"];
+    let raws: const u8[:][6] = [
+        "{\"path\":\"/var/tmp/aster-outside\"}",
+        "{\"file_path\":\"/var/tmp/aster-outside/file\"}",
+        "{\"path\":\"/var/tmp/aster-outside\",\"mode\":\"grep\",\"query\":\"secret\"}",
+        "{\"file_path\":\"/var/tmp/aster-outside/file\"}",
+        "{\"file_path\":\"/var/tmp/aster-outside/file\"}",
+        "{\"patches\":[{\"file_path\":\"/var/tmp/aster-outside/file\"}]}"
+    ];
+    for i in names.len {
+        let name = names[i];
+        let raw = raws[i];
+        var nodes: json::Node[>..] = [];
+        var decoded: u8[>..] = [];
+        let args, issue = json::parse(raw, nodes, decoded);
+        assert(issue.len == 0);
+        var output: u8[>..] = [];
+        var review = false;
+        assert(!boundary::inspect(run, name, args, false, output, review));
+        assert(find(output, "workspace_boundary_escape") >= 0);
+        assert(find(output, "YOLO changes approval mode only") >= 0);
+        assert(find(output, "execution_started=false") >= 0);
+    }
+    var inside: u8[>..] = [];
+    assert(tools::resolve_for(run, "/tmp/aster-inside", false, inside));
+    assert(inside[..] == "/tmp/aster-inside");
+    var parent_escape: u8[>..] = [];
+    assert(!tools::resolve_for(run, "../var/tmp/aster-outside/file", false, parent_escape));
 }
 
 fn test_discovery_defaults_are_not_overrides() {

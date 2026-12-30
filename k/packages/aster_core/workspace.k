@@ -108,19 +108,8 @@ fn resolve_for(run: const agent::Run&, file: const u8[:], create: bool, out: u8[
             return resolve(run.workspace, file[alias.len + 1..], create, out, allow_missing, local_links, inspect_leaf);
         }
     }
-    // YOLO changes the root, not the checks on each path component.
-    if run.mode == 3 && (path::is_abs(file) || find(file, "..") >= 0) {
-        if file.len > 4096 || !config::clean(file) { return false; }
-        var full: u8[>..] = [];
-        path::join(run.workspace, file, full);
-        if !inside(run.workspace, full) {
-            let root = if path::has_drive(full) { 3 } else { 1 };
-            if !path::is_abs(full) { return false; }
-            if full.len == root { out.append(full[..]); return true; }
-            return resolve(full[..root], full[root..], create, out, allow_missing, local_links, inspect_leaf);
-        }
-        return resolve(run.workspace, full, create, out, allow_missing, local_links, inspect_leaf);
-    }
+    // Approval mode changes interaction policy only. Every built-in file
+    // operation remains rooted at the admitted workspace.
     return resolve(run.workspace, file, create, out, allow_missing, local_links, inspect_leaf);
 }
 

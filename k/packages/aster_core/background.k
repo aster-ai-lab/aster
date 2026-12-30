@@ -154,6 +154,10 @@ fn release_proven(code: i64, settled: bool) -> bool {
     return settled && (code >= 0 || code == process::TIMED_OUT || code == process::CANCELLED || code == process::OUTPUT_LIMIT);
 }
 
+fn recoverable_observation_failure(message: const u8[:]) -> bool {
+    return starts_with(message, "Background workspace observation is incomplete");
+}
+
 thread_fn monitor(entry: Entry, job: Job) {
     var parent = entry.parent;
     defer sync::cancel_token_release(parent);
@@ -251,7 +255,11 @@ fn finish(active: Job[>..]&, log: effects::Journal&, error: u8[>..]&) -> bool {
             channel::release(job.extend);
             channel::release(job.out);
         }
-        if ok && job.failure.len > 0 { ok = false; error.clear(); error.append(job.failure[..]); }
+        if ok && job.failure.len > 0 && !recoverable_observation_failure(job.failure[..]) {
+            ok = false;
+            error.clear();
+            error.append(job.failure[..]);
+        }
     }
     return ok;
 }
@@ -312,7 +320,10 @@ fn handle(active: Job[>..]&, log: effects::Journal&, run: const agent::Run&, arg
         sleep_ms(10);
     }
     if job.done && job.exit_code >= 0 { exit_code = job.exit_code; }
-    if job.failure.len > 0 { out.append(job.failure[..]); return false; }
+    if job.failure.len > 0 {
+        out.append(job.failure[..]);
+        return recoverable_observation_failure(job.failure[..]);
+    }
     if job.done && job.exit_code > 0 {
         format(out, name, " failed (exit status ", job.exit_code, ")\n", job.tail[..]);
         return false;

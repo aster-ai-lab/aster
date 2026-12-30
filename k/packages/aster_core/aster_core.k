@@ -98,6 +98,7 @@ import .worktree_admin;
 import .structured;
 import .pre_analysis;
 import .session_title;
+import .session_groups;
 import .program_worker;
 import .program;
 import .program_dispatch;

@@ -103,6 +103,22 @@ fn excluded(name: const u8[:]) -> bool {
         !ends_with(s, ".example") && !ends_with(s, ".sample");
 }
 
+// Keep generated toolchains out of the retrieval corpus while retaining
+// ordinary files placed beside them in a workspace-owned staging directory.
+fn generated_subtree(rel: const u8[:]) -> bool {
+    for root in [".work/go", ".work/lean", ".work/zig", ".work/rust", ".lake/packages", ".lake/build"] {
+        if rel == root || (rel.len > root.len && starts_with(rel, root) && rel[root.len] == '/') { return true; }
+    }
+    return false;
+}
+
+fn scan_priority(name: const u8[:]) -> i64 {
+    for low in [".work", ".lake", "vendor", "target", "build", "dist", "node_modules"] {
+        if name == low { return 1; }
+    }
+    return 0;
+}
+
 // Recheck each component for every read, including reads of previously
 // admitted records. Never follow locator metadata or a symlink into a file.
 fn read_source(root: const u8[:], rel: const u8[:], out: u8[>..]&) -> bool {
@@ -166,6 +182,10 @@ fn add_file(idx: Index&, file: const u8[:], bytes: const u8[:]) {
             end++;
         }
         while end < bytes.len && end > start && unicode::is_cont(bytes[end]) { end--; }
+        if idx.texts.len + end - start > 67108864 {
+            idx.partial = true;
+            break;
+        }
         let last = if bytes[end - 1] == '\n' { next - 1 } else { next };
         add_chunk(idx, file, bytes, start, end, line, last, sha);
         start = end;
@@ -182,7 +202,11 @@ fn scan(idx: Index&, root: const u8[:], walker: Scanner&, n: i64) {
     let dir = config::join_path(root, prefix);
     var entries: dirscan::Entry[>..] = [];
     if stat_kind(dir, false) != 2 || !dirscan::read(dir, entries) { idx.partial = true; return; }
-    sort(entries[..]) { a, b => compare(a.name, b.name) < 0 }
+    sort(entries[..]) { a, b =>
+        let ap = scan_priority(a.name[..]);
+        let bp = scan_priority(b.name[..]);
+        ap < bp || (ap == bp && compare(a.name, b.name) < 0)
+    }
     var local: u8[>..] = [];
     if store::read_bounded(config::join_path(dir, ".gitignore"), 65536, local) && walker.rules.len + local.len < 4194304 {
         walker.dirs[n].ignore_at = walker.rules.len;
@@ -200,6 +224,7 @@ fn scan(idx: Index&, root: const u8[:], walker: Scanner&, n: i64) {
         if walker.wiki_only && (name[0] == '.' || (depth == 0 && (name != "concepts" || entry.kind != 2)) ||
             (entry.kind == 1 && !ends_with(name, ".md"))) { continue; }
         let rel = if prefix.len == 0 { str(name) } else { str(prefix, "/", name) };
+        if generated_subtree(rel[..]) { continue; }
         var ignore = rel[..] == "docs/evidence";
         var ancestor = n;
         while ancestor >= 0 && !ignore {
@@ -430,7 +455,12 @@ fn refresh(idx: Index&, root: const u8[:], model: const embedding::Model&, locat
             idx.vectors.append(vec[..]);
         }
     }
-    if scan { idx.valid_until = if idx.partial { 0 } else { clock_ns() + 2000000000 }; }
+    if scan {
+        // A partial in-memory catalog remains explicitly incomplete, but it
+        // still gets a short reuse window. Rebuilding it for every query can
+        // reread the same budget-exhausted corpus during change-stream lag.
+        idx.valid_until = clock_ns() + 2000000000;
+    }
 }
 
 // Score terms in two passes. Document frequency counts each matching

@@ -275,6 +275,17 @@ fn remaining_budget(limit: i64, used: i64) -> i64
     return limit - used;
 }
 
+// An explicit caller limit is authoritative. The defaults keep interactive
+// and unattended runs bounded when the caller leaves the option unset.
+fn turn_limit(requested: i64, unattended: bool) -> i64
+    ensures positive: result > 0
+    ensures explicit: requested <= 0 || result == requested
+    ensures default: requested > 0 || result == (if unattended { 256 } else { 64 })
+{
+    if requested > 0 { return requested; }
+    return if unattended { 256 } else { 64 };
+}
+
 // Header retries and interrupted event streams have separate budgets.
 fn retry(status: i64, attempts: i64, max_retries: i64, cancelled: bool, started: bool) -> bool
     ensures bounded: !result || (attempts > 0 && attempts <= max_retries && max_retries <= 100)
@@ -363,6 +374,17 @@ fn repeated_observation(seen: i64, refused: i64) -> i64
     if seen < 3 { return 0; }
     if refused <= 0 { return 1; }
     return 2;
+}
+
+// A successful watched call is recovery progress even when the workspace
+// snapshot is partial. The effect delta keeps the observation incomplete, but
+// a later denial must start a fresh refusal cycle instead of inheriting this
+// already-settled call.
+fn clears_refusal_after_success(success: bool, watched: bool, partial: bool) -> bool
+    ensures transition: result == (success && (watched || !partial))
+{
+    if !success { return false; }
+    return watched || !partial;
 }
 
 fn model_window(declared: i64, documented: i64) -> i64

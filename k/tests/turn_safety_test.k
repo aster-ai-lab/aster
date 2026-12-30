@@ -18,6 +18,15 @@ fn test_bash_timeout_uses_the_owned_process_status() {
     assert(policy::command_stop(false, false, true) == -1);
 }
 
+fn test_explicit_turn_limit_is_not_clamped_by_unattended_default() {
+    assert(policy::turn_limit(0, true) == 256);
+    assert(policy::turn_limit(0, false) == 64);
+    assert(policy::turn_limit(256, true) == 256);
+    assert(policy::turn_limit(257, true) == 257);
+    assert(policy::turn_limit(1024, false) == 1024);
+    assert(policy::turn_limit(-1, true) == 256);
+}
+
 fn test_cancelled_and_expired_commands_have_distinct_receipts() {
     var dir: u8[>..] = [];
     assert(os::create_temp_dir("aster-k-stop-", dir));

@@ -893,6 +893,29 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
             ",\"hidden\":", value::flag(params, "hidden"), ",\"added\":true,\"threadCount\":0,\"lastActivityAt\":null,\"rootThreadCount\":0,\"lastRootActivityAt\":null}}"));
         return;
     }
+    if method == "threads.grouped" {
+        var grouped: u8[>..] = [];
+        if desktopdata::grouped_threads(workspace, state, grouped) {
+            send_text(sock, str("{\"id\":", id[..], ",\"result\":", grouped[..], "}"));
+        } else {
+            reply_rpc_error(sock, id[..], "internal", "Unable to group threads");
+        }
+        return;
+    }
+    if method == "sidebar.groups.update" {
+        let key = value::text(params, "key");
+        if key.len == 0 || key.len > 4096 || (!starts_with(key, "harness:") && !starts_with(key, "project:")) {
+            reply_rpc_error(sock, id[..], "bad_request", "Missing or invalid group key");
+            return;
+        }
+        var updated: u8[>..] = [];
+        if desktopdata::sidebar_group_update(state, key, value::flag(params, "collapsed"), value::flag(params, "hidden"), updated) {
+            send_text(sock, str("{\"id\":", id[..], ",\"result\":", updated[..], "}"));
+        } else {
+            reply_rpc_error(sock, id[..], "internal", "Unable to persist sidebar group state");
+        }
+        return;
+    }
     if method == "threads.list" {
         var out = str("{\"threads\":[");
         var seen_ids: u8[>..] = [];

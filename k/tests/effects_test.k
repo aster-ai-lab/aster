@@ -59,6 +59,17 @@ fn test_prompt_usage_is_local_to_the_inference_that_reported_it() {
     assert(all.len > first.len && find(all[first.len..], "\"prompt_tokens\":") < 0);
 }
 
+fn test_question_answer_keeps_legacy_tool_cycle_only_for_continuation() {
+    var log = effects::Journal { cycle: 2, .. };
+    assert(!log.question_compat && !effects::valid_tool_cycle(log, 3));
+    assert(effects::decode(log, "{\"seq\":1,\"type\":\"question.answered\",\"key\":\"question:q\",\"cause\":null,\"payload\":{\"text\":\"ok\"}}"));
+    assert(log.question_compat && effects::valid_tool_cycle(log, 3));
+    assert(effects::decode(log, "{\"seq\":2,\"type\":\"model.turn\",\"key\":\"model:2:2\",\"cause\":null,\"payload\":{\"kind\":\"tool\"}}"));
+    assert(log.question_compat && effects::valid_tool_cycle(log, 3));
+    assert(effects::decode(log, "{\"seq\":3,\"type\":\"tool.prepared\",\"key\":\"tool-prepared:q\",\"cause\":null,\"payload\":{\"prepared\":{\"schema\":\"aster.code.tool-prepared.v1\",\"tool_name\":\"bash\",\"identity\":{\"turn\":0,\"cycle\":3,\"batch_index\":0,\"tool_call_id\":\"q\"},\"original_args_digest\":\"sha256:0000000000000000000000000000000000000000000000000000000000000000\",\"effective_args_digest\":\"sha256:0000000000000000000000000000000000000000000000000000000000000000\",\"recovery\":\"replay_safe\"}}}"));
+    assert(!log.question_compat && !effects::valid_tool_cycle(log, 3));
+}
+
 fn test_settlement_is_scoped_to_owned_host_commands() {
     assert(!tools::settled_shell("write", 0));
     assert(!tools::settled_shell("mcp__server__tool", -3));
@@ -207,6 +218,8 @@ fn test_background_exit_and_failure_evidence() {
     assert(!jobs::release_proven(-1, true));
     assert(!jobs::release_proven(0, false));
     assert(!jobs::release_proven(process::CANCELLED, false));
+    assert(jobs::recoverable_observation_failure("Background workspace observation is incomplete (task x, attempts 3)"));
+    assert(!jobs::recoverable_observation_failure("Background process release or exit code is unproved (task x)"));
     let common = """{"event":"exited","process_settled":true,"execution_future_released":true,"output_facts_retained":true,"process_settlement_basis":"execution_returned","disposition":"completed","cancelled":false,"timed_out":false,"output_complete":true,"observation_incomplete":false,""";
     for end in [
         """"exit_code":null,"effects":{"completeness":"complete","changes":[]}}""",

@@ -25,8 +25,20 @@ fn delta(owner: i64, call_id: const u8[:], bytes: const u8[:]) {
 
 fn environment(overrides: const u8[:] = "") -> u8[>..] {
     var out: u8[>..] = [];
-    out.append(overrides);
+    let isolated = config::env_flag("ASTER_STRICT_ISOLATION");
+    if isolated {
+        // Do not let a tool override reintroduce a credential or account home
+        // after the ACP boundary has selected strict isolation.
+        for entry in split(overrides, 0) {
+            let name, _, found = split_once(entry, '=');
+            if !found || !config::strict_isolation_env_key(name) {
+                out.append(entry);
+                out.push(0);
+            }
+        }
+    } else { out.append(overrides); }
     for key in ["PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "SYSTEMROOT", "USERPROFILE", "TEMP", "TMP"] {
+        if isolated && config::strict_isolation_env_key(key) { continue; }
         var replaced = false;
         for entry in split(overrides, 0) {
             let name, _, found = split_once(entry, '=');
@@ -35,6 +47,13 @@ fn environment(overrides: const u8[:] = "") -> u8[>..] {
         if replaced { continue; }
         var val: u8[>..] = [];
         if env(key, val) && !contains(val[..], 0) { format(out, key, "=", val[..], "\0"); }
+    }
+    if isolated {
+        var root: u8[>..] = [];
+        if env("ASTER_HOME", root) && root.len > 0 && !contains(root[..], 0) {
+            format(out, "HOME=", root[..], "\0USERPROFILE=", root[..], "\0");
+        }
+        format(out, "ASTER_STRICT_ISOLATION=1\0");
     }
     out.push(0);
     return out;

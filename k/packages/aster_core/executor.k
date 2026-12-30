@@ -120,6 +120,12 @@ fn tool_access(mode: i64, action: i64, denied: bool, granted: bool, unattended: 
     return policy::access(mode, action, denied || (mode == 3 && review), consent || (granted && !review));
 }
 
+fn shell_review_denial(name: const u8[:], result: u8[>..]&) {
+    format(result, "Shell command rejected: ", name,
+        " requires interactive review for possible shell expansion or sensitive output. ",
+        "Unattended mode cannot approve this request. Use a bounded command or an interactive session.");
+}
+
 fn authorize(run: const agent::Run&, call: const model::Call&, raw: const u8[:], args: json::Node?, result: u8[>..]&, timeout_meta: u8[>..]&, declined: bool&, grants: i64&, shell_review: bool = false) -> bool {
     let name = call.name[..];
     if name == "computer_use" && (!run.host.computer || run.unattended || run.model.text_only) {
@@ -167,9 +173,14 @@ fn authorize(run: const agent::Run&, call: const model::Call&, raw: const u8[:],
     let web_read = policy::public_web(name == "web_search" || name == "web_fetch", browser, selected, run.headless.download, proxied);
     let routine = policy::routine_access(installed, web_read, name == "git" && gitops::automatic(args), network || escalate);
     let effect = if installed { 3 } else if routine { 0 } else { action(name) };
+    let hard_denied = denied(run, name, args);
     let decision = tool_access(run.mode, if network || shell_review { 3 } else { effect },
-        denied(run, name, args), grant && !network && !escalate && !shell_review, run.unattended, shell_review);
-    if decision < 0 { result.append("Tool denied by the active policy"); return false; }
+        hard_denied, grant && !network && !escalate && !shell_review, run.unattended, shell_review);
+    if decision < 0 {
+        if shell_review && !hard_denied { shell_review_denial(name, result); }
+        else { result.append("Tool denied by the active policy"); }
+        return false;
+    }
     if !installed && name == "web_search" && !webtool::search_budget(args, result) { return false; }
     if decision == 1 { return !sync::cancel_token_is_canceled(run.cancel); }
     if run.unattended { result.append("Tool requires interactive approval"); return false; }

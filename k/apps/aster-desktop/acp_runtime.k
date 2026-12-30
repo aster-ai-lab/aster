@@ -83,6 +83,7 @@ fn find_acp_binary(out: u8[>..]&) -> bool {
 
 fn build_acp_env(state: const u8[:], env_out: u8[>..]&) {
     env_out.clear();
+    let isolated = config::env_flag("ASTER_STRICT_ISOLATION");
     if state.len > 0 && !contains(state, 0) {
         format(env_out, "ASTER_HOME=", state, "\0");
     }
@@ -113,10 +114,17 @@ fn build_acp_env(state: const u8[:], env_out: u8[>..]&) {
         "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS",
         "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy"
     ] {
+        if isolated && config::strict_isolation_env_key(key) { continue; }
         var val: u8[>..] = [];
         if env(key, val) && !contains(val[..], 0) {
             format(env_out, key, "=", val[..], "\0");
         }
+    }
+    if isolated {
+        if state.len > 0 && !contains(state, 0) {
+            format(env_out, "HOME=", state, "\0USERPROFILE=", state, "\0");
+        }
+        format(env_out, "ASTER_STRICT_ISOLATION=1\0");
     }
     var path_value: u8[>..] = [];
     desktopharness::augmented_path(path_value);
@@ -492,6 +500,7 @@ fn spawn_acp_peer(cwd: const u8[:], state: const u8[:], product: const u8[:], mo
     var argv = str(binary[..], "\0--cwd\0", cwd, "\0");
     if auto_approve { argv.append("--always-approve\0"); }
     else { argv.append("--no-always-approve\0"); }
+    if config::env_flag("ASTER_STRICT_ISOLATION") { argv.append("--strict-isolation\0"); }
     if model.len > 0 {
         argv.append("--model\0");
         argv.append(model);

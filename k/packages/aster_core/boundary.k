@@ -14,7 +14,7 @@ import .artifacts;
 fn refusal(name: const u8[:], link: bool, pending: bool, result: u8[>..]&, sym_link: const u8[:] = "", sym_target: const u8[:] = "") {
     format(result, "Workspace boundary check failed. The host refused '", name, "' before execution. reason=",
         if link { "symlink_boundary_escape" } else { "workspace_boundary_escape" },
-        "; arguments_changed=false; execution_started=false. Use an admitted path inside this workspace.");
+        "; arguments_changed=false; execution_started=false. Use an admitted path inside this workspace. YOLO changes approval mode only; it does not expand workspace scope. Open a common parent directory as the workspace to access multiple projects.");
     if link && sym_link.len > 0 && sym_target.len > 0 {
         format(result, "; hint=workspace symbolic link ", value::quoted(sym_link)[..], " resolves outside the workspace to ",
             value::quoted(sym_target)[..], ". Use an authorized workspace-local executable. For Python virtual environments, if authorized, create a fresh environment with python3 -m venv --copies <new-directory> and restore dependencies. Chat approval cannot override this denial");

@@ -25,7 +25,7 @@ fn test_partial_capture_cannot_reuse_durable_generation() {
     idx.valid_until = 0;
     retrieval::refresh(idx, workspace, model, base);
     assert(idx.partial && idx.files == 1);
-    assert(!idx.durable && idx.generation.len == 0 && idx.valid_until == 0);
+    assert(!idx.durable && idx.generation.len == 0 && idx.valid_until > 0);
     assert(!retrieval::read_generation(idx, config::join_path(base, current)));
     assert(!retrieval::publish(idx, base));
     assert(retrieval::pointer(base)[..] == current[..]);
@@ -65,4 +65,24 @@ fn test_scan_reuses_only_owned_source_bytes() {
     assert(first[..] != second[..] && idx.files == 2 && !idx.partial);
     assert(retrieval::content(idx, idx.chunks[0]) == "other document");
     assert(retrieval::content(idx, idx.chunks[1]) == "second");
+}
+
+fn test_scan_excludes_extracted_toolchains_but_keeps_live_task_files() {
+    var dir: u8[>..] = [];
+    assert(os::create_temp_dir("aster-scan-toolchains-", dir));
+    defer { os::remove_dir_all(dir); }
+    let work = config::join_path(dir, ".work");
+    let go = config::join_path(work, "go");
+    let lake = config::join_path(dir, ".lake");
+    assert(make_dir(work) && make_dir(go) && make_dir(lake));
+    assert(write_file(config::join_path(go, "toolchain.lean"), "toolchain source"));
+    assert(write_file(config::join_path(lake, "manifest.toml"), "toolchain metadata"));
+    assert(write_file(config::join_path(dir, "task.k"), "active task source"));
+    assert(write_file(config::join_path(work, "active.k"), "active staging task"));
+
+    var idx = retrieval::Index { .. };
+    retrieval::capture(idx, dir);
+    assert(idx.files == 2 && idx.chunks.len == 2);
+    assert(retrieval::filename(idx, idx.chunks[0]) == "task.k");
+    assert(retrieval::filename(idx, idx.chunks[1]) == ".work/active.k");
 }

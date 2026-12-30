@@ -88,6 +88,10 @@ root struct Journal {
     last_context: i64 = -1,
     observer: i64 = -1,
     cycle: i64 = 0,
+    // v0.8.2 could advance the identity cycle once between an answered
+    // question and the next tool preparation. Keep that legacy window only
+    // while replaying the immediate continuation.
+    question_compat: bool = false,
     tool_runs: i64 = 0,
     has_scope_events: bool = false,
     checked_read: u8[..4096] = "",
@@ -197,6 +201,9 @@ fn fold_background(log: Journal&, payload: json::Node?) {
 fn fold(log: Journal&, kind: const u8[:], key: const u8[:], cause: const u8[:], payload: const u8[:], bytes: i64, parsed: json::Node? = null) {
     log.seq++;
     log.bytes += bytes;
+    if kind == "question.answered" { log.question_compat = true; }
+    else if kind == "model.turn" && log.question_compat { }
+    else if kind != "tool.prepared" { log.question_compat = false; }
     crypto::sha256_update(log.state, str(log.seq, kind, key, cause));
     crypto::sha256_update(log.state, payload);
     crypto::sha256_update(log.state, "\xff");
@@ -302,8 +309,9 @@ fn validate_tool(log: Journal&, kind: const u8[:], payload: json::Node?) -> bool
         let item = json::member(payload, "prepared");
         let id = json::member(item, "identity");
         let policy = value::text(item, "recovery");
+        let cycle = value::number(id, "cycle", -1);
         if value::text(item, "schema") != "aster.code.tool-prepared.v1" || value::text(item, "tool_name").len == 0 ||
-            value::number(id, "turn") != log.turn || value::number(id, "cycle", -1) != log.cycle ||
+            value::number(id, "turn") != log.turn || !valid_tool_cycle(log, cycle) ||
             value::number(id, "batch_index", -1) < 0 || value::text(id, "tool_call_id").len == 0 ||
             !valid_digest(value::text(item, "original_args_digest")) || !valid_digest(value::text(item, "effective_args_digest")) ||
             (policy != "replay_safe" && policy != "never_replay" && policy != "query_status" && policy != "idempotency_key") { return false; }
@@ -331,6 +339,10 @@ fn validate_tool(log: Journal&, kind: const u8[:], payload: json::Node?) -> bool
         crypto::sha256_update(log.observations, value::encode(observation));
     }
     return true;
+}
+
+fn valid_tool_cycle(log: const Journal&, cycle: i64) -> bool {
+    return cycle == log.cycle || (log.question_compat && cycle == log.cycle + 1);
 }
 
 // An interrupted or rejected run leaves receipts without turn.complete.
@@ -380,6 +392,7 @@ fn decode(log: Journal&, line: const u8[:]) -> bool {
         log.engineering.append(hash);
     } else if kind == "tool.prepared" || kind == "tool.result" {
         if !validate_tool(log, kind, body) { return false; }
+        if kind == "tool.prepared" { log.question_compat = false; }
         if kind == "tool.result" {
             let count, supplied = json::as_bool(json::member(body, "count_run"));
             if count || (!supplied && value::flag(body, "ok")) { log.tool_runs++; }

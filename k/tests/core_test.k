@@ -73,6 +73,46 @@ fn test_bad_config() {
     assert(!config::parse("providers \"x\" { base_url = \"file:///invalid\" }", cat, true));
 }
 
+fn test_strict_account_isolation_is_opt_in_and_clears_imports() {
+    var default_catalog = config::Catalog { .. };
+    assert(!default_catalog.strict_isolation && !default_catalog.deny_imports);
+    assert(!config::strict_isolation_env_key("ASTER_BASE_URL"));
+
+    var isolated = config::Catalog {
+        imports: config::Imports { cursor: true, codex: true, .. },
+        ..
+    };
+    config::enable_strict_isolation(isolated);
+    assert(isolated.strict_isolation && isolated.deny_imports);
+    assert(!isolated.imports.cursor && !isolated.imports.codex);
+    for key in ["OPENAI_API_KEY", "CODEX_HOME", "HOME", "USERPROFILE", "ASTER_QUARK_CDP_URL"] {
+        assert(config::strict_isolation_env_key(key));
+    }
+    assert(!config::strict_isolation_env_key("ASTER_DEFAULT_MODEL"));
+    let state = config::state(isolated, -1);
+    assert(find(state[..], "\"accountImportPolicy\":\"isolated\"") >= 0);
+}
+
+fn test_strict_account_isolation_filters_tool_environment() {
+    var previous_isolation: u8[>..] = [];
+    var previous_home: u8[>..] = [];
+    var previous_aster_home: u8[>..] = [];
+    let had_isolation = env("ASTER_STRICT_ISOLATION", previous_isolation);
+    let had_home = env("HOME", previous_home);
+    let had_aster_home = env("ASTER_HOME", previous_aster_home);
+    defer {
+        if had_isolation { setenv("ASTER_STRICT_ISOLATION", previous_isolation); } else { unsetenv("ASTER_STRICT_ISOLATION"); }
+        if had_home { setenv("HOME", previous_home); } else { unsetenv("HOME"); }
+        if had_aster_home { setenv("ASTER_HOME", previous_aster_home); } else { unsetenv("ASTER_HOME"); }
+    }
+    assert(setenv("ASTER_STRICT_ISOLATION", "1") && setenv("HOME", "/host-home") && setenv("ASTER_HOME", "/isolated-state"));
+    let child_env = process::environment("OPENAI_API_KEY=override\0LANG=zh-CN\0");
+    assert(find(child_env[..], "OPENAI_API_KEY=") < 0);
+    assert(find(child_env[..], "HOME=/isolated-state\0") >= 0);
+    assert(find(child_env[..], "USERPROFILE=/isolated-state\0") >= 0);
+    assert(find(child_env[..], "LANG=zh-CN\0") >= 0);
+}
+
 fn test_json_round_trip() {
     let text = """{"a":[null,true,1,2.5,{"y":"\""}],"x":"测试"}""";
     var doc: json::Node[>..] = [];
@@ -97,4 +137,13 @@ fn test_interactive_yolo_is_call_scoped() {
     assert(tools::tool_access(3, 3, false, true, false, true) == -1);
     assert(tools::tool_access(3, -1, false, false, false, false) == -1);
     assert(tools::tool_access(0, 3, false, false, false, false) == 0);
+}
+
+fn test_shell_review_denial_is_actionable_without_granting_execution() {
+    var result: u8[>..] = [];
+    tools::shell_review_denial("bash", result);
+    assert(find(result[..], "interactive review") >= 0);
+    assert(find(result[..], "bounded command") >= 0);
+    assert(find(result[..], "Unattended mode") >= 0);
+    assert(tools::tool_access(3, 3, false, false, true, true) < 0);
 }

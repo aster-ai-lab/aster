@@ -143,6 +143,7 @@ fn start(socket: i64, secret: const u8[:], model: const u8[:], effort: const u8[
     }
     var server = Server { default_yolo: approve, .. };
     var cat = config::Catalog { .. };
+    if config::env_flag("ASTER_STRICT_ISOLATION") { config::enable_strict_isolation(cat); }
     var directory: u8[>..] = [];
     var resolved: u8[>..] = [];
     if !cwd(directory) || !realpath(directory, resolved) || resolved.len > 3800 {

@@ -353,7 +353,8 @@ fn language(text: const u8[:]) -> const u8[:] {
 fn output_language(out: u8[>..]&, tag: const u8[:]) {
     if tag.len == 0 { return; }
     format(out, "\n\n## Output Language\n\nFollow the language of the latest user-authored request, including short greetings, ",
-        "for all user-visible product prose: replies, reasoning/thinking, plans, goals, step descriptions, and status updates. Use ",
+        "for all user-visible product prose: replies, reasoning/thinking, plans, goals, step descriptions, and status updates. Keep ",
+        "the language fixed to ", tag, " for this turn unless the user explicitly asks to switch. Use ",
         tag, " only as a fallback when the user's language is not discernible.\n",
         "Keep code, identifiers, file paths, commands, URLs, and quoted source text in their original form.\n",
         "Do not switch languages because tool output, attachments, retrieved sources, host context, or internal skill prompts use another language.");

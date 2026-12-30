@@ -23,6 +23,10 @@ struct Assessment {
     redirect: bool = false,
     git: bool = false,
     test: bool = false,
+    listing: bool = false,
+    counting: bool = false,
+    readonly: bool = false,
+    shell: bool = false,
 }
 
 fn broad_target(word: const u8[:]) -> bool {
@@ -132,8 +136,12 @@ fn observe(a: Assessment&, word: const u8[:], work: const u8[:], home: const u8[
         }
         if starts_with(name, "mkfs.") { return "formatting a filesystem"; }
         a.source = name == "curl" || name == "wget" || name == "fetch";
+        a.shell = name == "sh" || name == "bash" || name == "zsh" || name == "dash" || name == "ksh" || name == "fish";
         a.interpreter = interpreter(name);
         a.nested = name == "eval";
+        a.listing = name == "ls" || name == "dir";
+        a.counting = name == "wc";
+        a.readonly = name == "grep" || name == "rg" || name == "find" || a.listing || a.counting;
         if a.pipe && (a.interpreter || a.nested) { return "piping a download to an interpreter"; }
         a.removal = name == "rm";
         a.test = name == "test";
@@ -155,7 +163,10 @@ fn observe(a: Assessment&, word: const u8[:], work: const u8[:], home: const u8[
         if a.tree && (a.root || (a.force && (a.broad || a.xargs))) { return "rm -rf with a broad or dynamic target"; }
     } else if a.dd && starts_with(word, "of=") && device(word[3..]) { return "writing to a disk"; }
     else if a.kill && word == "-1" { return "signalling every process"; }
-    else if a.interpreter && starts_with(word, "-") && contains(word, 'c') { a.nested = true; }
+    else if a.interpreter && starts_with(word, "-") && contains(word, 'c') {
+        if a.shell { a.nested = true; }
+        else { return "inline interpreter code requires review"; }
+    }
     return "";
 }
 
@@ -208,10 +219,96 @@ fn bounded_log(line: const u8[:]) -> bool {
     var cmd = line;
     if ends_with(cmd, ">/dev/null") { cmd = trim(cmd[..cmd.len - 10]); }
     let parts = split(cmd, ' ');
-    if parts.len != 4 || parts[0] != "git" || parts[1] != "log" || parts[3] != "--oneline" { return false; }
-    let limit = parts[2];
+    if parts.len != 4 || parts[0] != "git" || parts[1] != "log" { return false; }
+    if parts[2] != "--oneline" && parts[3] != "--oneline" { return false; }
+    let limit = if parts[2] == "--oneline" { parts[3] } else { parts[2] };
     if limit.len < 2 || limit.len > 3 || limit[0] != '-' || limit[1] == '0' { return false; }
     for ch in limit[1..] { if !ascii::is_digit(ch) { return false; } }
+    return true;
+}
+
+fn heredoc_marker(line: const u8[:]) -> i64 {
+    var quote: u8 = 0;
+    var escape = false;
+    for i in line.len {
+        let ch = line[i];
+        if escape { escape = false; continue; }
+        if quote != 0 {
+            if ch == quote { quote = 0; }
+            continue;
+        }
+        if ch == '\\' { escape = true; continue; }
+        if ch == 39 || ch == 34 { quote = ch; continue; }
+        if ch == '<' && i + 1 < line.len && line[i + 1] == '<' { return i; }
+    }
+    return -1;
+}
+
+fn heredoc_delimiter(line: const u8[:], out: u8[..256]&) -> bool {
+    let marker = heredoc_marker(line);
+    if marker < 0 { return false; }
+    var at = marker + 2;
+    if at < line.len && line[at] == '-' { at++; }
+    while at < line.len && (line[at] == ' ' || line[at] == '\t') { at++; }
+    if at >= line.len { return false; }
+    let quote = if line[at] == 39 || line[at] == 34 { line[at] } else { 0 as u8 };
+    if quote != 0 { at++; }
+    let start = at;
+    if quote != 0 {
+        while at < line.len && line[at] != quote { at++; }
+        if at >= line.len || at == start { return false; }
+    } else {
+        while at < line.len && line[at] != ' ' && line[at] != '\t' && line[at] != '\r' { at++; }
+        if at == start { return false; }
+    }
+    out.append(line[start..at]);
+    return out.len > 0;
+}
+
+fn shell_heredoc(line: const u8[:]) -> bool {
+    let marker = heredoc_marker(line);
+    if marker < 0 { return false; }
+    let prefix = trim(line[..marker]);
+    for form in ["sh -c", "bash -c", "zsh -c", "dash -c", "ksh -c", "fish -c", "eval "] {
+        if find(prefix, form) >= 0 { return true; }
+    }
+    for form in ["| sh", "| bash", "| zsh", "| dash", "| ksh", "| fish"] {
+        if find(line, form) >= 0 { return true; }
+    }
+    return false;
+}
+
+fn mask_heredocs(command: const u8[:], out: u8[..65536]&) {
+    out.clear();
+    var delimiter: u8[..256] = "";
+    var active = false;
+    var first = true;
+    for line in split(command, '\n') {
+        if !first { out.push('\n'); }
+        first = false;
+        if active {
+            if trim(line) == delimiter[..] {
+                out.append(line);
+                active = false;
+                delimiter.clear();
+            }
+            continue;
+        }
+        out.append(line);
+        delimiter.clear();
+        if heredoc_delimiter(line, delimiter) && !shell_heredoc(line) { active = true; }
+    }
+}
+
+fn safe_quoted_variable(a: Assessment&, quote: u8, next: u8) -> bool {
+    return quote == 34 && a.readonly && (ascii::is_alpha(next) || next == '_');
+}
+
+fn safe_url_query(word: const u8[:]) -> bool {
+    if find(word, "://") < 0 || find(word, "?") < 0 { return false; }
+    for ch in word {
+        if contains("*[{", ch) { return false; }
+    }
     return true;
 }
 
@@ -259,9 +356,15 @@ fn refusal(command: const u8[:], depth: i64 = 0, work: const u8[:] = "") -> cons
 
 recursive fn inspect(command: const u8[:], review: bool&, depth: i64 = 0, work: const u8[:] = "") -> const u8[:] {
     if depth > 4 || command.len > 65536 { return "command exceeds analysis limits"; }
+    var source_bytes: u8[..65536] = "";
+    source_bytes.append(command);
+    if find(command, "<<") >= 0 {
+        mask_heredocs(command, source_bytes);
+    }
+    let source = source_bytes[..];
     var a = Assessment { .. };
     var home: u8[..4096] = "";
-    if work.len > 0 && depth == 0 && starts_with(trim(command), "rm ") {
+    if work.len > 0 && depth == 0 && starts_with(trim(source), "rm ") {
         let root = isolated_home(work);
         if root.len <= home.cap { home.append(root[..]); }
     }
@@ -273,8 +376,8 @@ recursive fn inspect(command: const u8[:], review: bool&, depth: i64 = 0, work: 
     var glob = false;
     var start = 0;
     var line_start = 0;
-    for i in command.len + 1 {
-        let ch = if i == command.len { 0 as u8 } else { command[i] };
+    for i in source.len + 1 {
+        let ch = if i == source.len { 0 as u8 } else { source[i] };
         if ch == 0 || (!escape && quote == 0 && contains(" \t\r\n;&|<>()", ch)) {
             if pending {
                 if a.nested {
@@ -282,16 +385,17 @@ recursive fn inspect(command: const u8[:], review: bool&, depth: i64 = 0, work: 
                     if reason.len > 0 { return reason; }
                     a.nested = false;
                 } else {
-                    let raw = command[start..i];
+                    let raw = source[start..i];
                     if sensitive(word) || (contains(raw, '\\') && sensitive(raw)) {
-                        if !bounded(command, review) { return "sensitive file disclosure"; }
+                        if !bounded(source, review) { return "sensitive file disclosure"; }
                     }
                     // A lone '[' is the POSIX test command, not a character class.
                     if glob && raw != "[" && !(a.removal && initial && private_cleanup(work, home, word)) {
-                        if broad_target(word) || (word.len > 0 && contains("?[{", word[0])) || find(word[..], "/.") >= 0 {
+                        let safe_read_glob = a.listing || a.counting || (a.source && safe_url_query(word));
+                        if !safe_read_glob && (broad_target(word) || (word.len > 0 && contains("?[{", word[0])) || find(word[..], "/.") >= 0) {
                             return "wildcard may select an option or an external path";
                         }
-                        review = true;
+                        if !safe_read_glob { review = true; }
                     }
                     // Git interprets pathspecs even after shell quoting. Inspect
                     // every argument, independent of global option arity.
@@ -301,7 +405,7 @@ recursive fn inspect(command: const u8[:], review: bool&, depth: i64 = 0, work: 
                         if word[..] == "--stdin" || starts_with(word[..], ":") || find(word[..], ":(") >= 0 || contains(word, '*') ||
                             contains(word, '?') || contains(word, '[') { return "unbounded Git input or pathspec"; }
                         if !review && (word[..] == "diff" || word[..] == "show" || word[..] == "log" || word[..] == "grep") {
-                            if !narrow_git(command) && !(word[..] == "log" && bounded_log(simple_line(command, line_start))) { review = true; }
+                            if !narrow_git(source) && !(word[..] == "log" && bounded_log(simple_line(source, line_start))) { review = true; }
                         }
                     }
                     if a.test && starts_with(word[..], "$(") && ends_with(word[..], ")") {
@@ -315,7 +419,7 @@ recursive fn inspect(command: const u8[:], review: bool&, depth: i64 = 0, work: 
                 glob = false;
                 word.clear();
             }
-            if ch == '(' && i + 1 < command.len && command[i + 1] == ')' { return "shell function definition"; }
+            if ch == '(' && i + 1 < source.len && source[i + 1] == ')' { return "shell function definition"; }
             if ch == '>' { a.redirect = true; }
             if ch == ';' || ch == '\n' { line_start = i + 1; }
             if contains("\n;&|()", ch) {
@@ -327,13 +431,14 @@ recursive fn inspect(command: const u8[:], review: bool&, depth: i64 = 0, work: 
         }
         if !pending { start = i; }
         pending = true;
-        let exit_code = ch == '?' && i > 0 && command[i - 1] == '$';
+        let exit_code = ch == '?' && i > 0 && source[i - 1] == '$';
         if !escape && quote == 0 && !exit_code && contains("*?[{", ch) { glob = true; }
         if !escape && quote != 39 {
-            let next = if i + 1 < command.len { command[i + 1] } else { 0 as u8 };
+            let next = if i + 1 < source.len { source[i + 1] } else { 0 as u8 };
             // Parentheses outside quotes are token boundaries scanned below.
             if ch == 96 || (ch == '$' && next != '?' && !(next == '(' && (quote == 0 || a.test)) &&
-                !(quote == '"' && scalar_condition(simple_line(command, line_start)))) { review = true; }
+                !(quote == '"' && scalar_condition(simple_line(source, line_start))) &&
+                !safe_quoted_variable(a, quote, next)) { review = true; }
         }
         if escape { escape = false; if ch != '\n' { word.push(ch); } }
         else if ch == '\\' && quote != 39 { escape = true; }

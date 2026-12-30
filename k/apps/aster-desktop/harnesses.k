@@ -102,13 +102,16 @@ fn resolve_binary(id: const u8[:], out: u8[>..]&) -> bool {
     }
     if id == "codex" {
         if configured("ASTER_CODEX_BIN", out) || configured("CODEX_BIN", out) { return true; }
-        if find_on_path("codex", out) { return true; }
+        // The application bundle is the version shipped with the desktop
+        // client and is checked before PATH, which may contain an older
+        // Homebrew installation that cannot resume paginated threads.
         for candidate in [
             "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex",
             "/Applications/Codex.app/Contents/Resources/codex-cli/bin/codex"
         ] {
             if stat_kind(candidate, true) == 1 { out.append(candidate); return true; }
         }
+        if find_on_path("codex", out) { return true; }
         return false;
     }
     if id == "gemini" {

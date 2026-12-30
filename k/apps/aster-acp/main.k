@@ -28,7 +28,7 @@ const BUILD_ID = "unpaired-k-development";
 fn usage() {
     write_stderr(str("Usage: aster-acp [--configured-models-only] [--desktop-catalog] [--unavailable-provider ID] ",
         "[--provider-file JSON] [--list-provider-settings] [--cwd DIR] [--config FILE] [--config-overlay FILE]... ",
-        "[--model provider/model] [--reasoning-effort LEVEL] [--deny-account-imports | --import-accounts grok,cursor,codex,quark] [--plugin-store DIR]\n",
+        "[--model provider/model] [--reasoning-effort LEVEL] [--deny-account-imports | --strict-isolation | --import-accounts grok,cursor,codex,quark] [--plugin-store DIR]\n",
         "       aster-acp --list-workspace-mcp | --trust-workspace-mcp <ID|all> [--cwd DIR]\n",
         "       aster-acp --unattended [--max-execution-ms MS] [--reasoning-effort LEVEL] ",
         "[--engineering-policy engineering-v1|engineering-v2|engineering-v3|engineering-v4|none] ",
@@ -72,6 +72,7 @@ fn main() {
     }
     var server = Server { .. };
     var cat = config::Catalog { .. };
+    if config::env_flag("ASTER_STRICT_ISOLATION") { config::enable_strict_isolation(cat); }
     var directory: u8[>..] = [];
     var native_store: u8[>..] = [];
     var config_path: u8[>..] = [];
@@ -104,6 +105,11 @@ fn main() {
         if flag[..] == "--no-always-approve" { server.default_yolo = false; continue; }
         if flag[..] == "--configured-models-only" { cat.configured_only = true; continue; }
         if flag[..] == "--deny-account-imports" { cat.deny_imports = true; continue; }
+        if flag[..] == "--strict-isolation" {
+            config::enable_strict_isolation(cat);
+            if !setenv("ASTER_STRICT_ISOLATION", "1") { option_error("Cannot enable strict isolation"); }
+            continue;
+        }
         if flag[..] == "--desktop-catalog" { cat.desktop = true; continue; }
         if flag[..] == "--disable-web-search" { server.disable_web_search = true; continue; }
         if flag[..] == "--studio-documents" { server.documents = true; continue; }
@@ -162,7 +168,7 @@ fn main() {
         else if !launch_option(server, flag, val) { write_stderr("Invalid ACP option\n"); exit(2); }
     }
     if cat.deny_imports && has_cli_imports {
-        option_error("--deny-account-imports conflicts with --import-accounts");
+        option_error(if cat.strict_isolation { "--strict-isolation conflicts with --import-accounts" } else { "--deny-account-imports conflicts with --import-accounts" });
     }
     if provider_action.len > 0 {
         if settings || list_mcp || trust_id.len != 0 || server.unattended || server.requires_unattended { exit(2); }
@@ -186,6 +192,12 @@ fn main() {
         if !private_run(server) { write_stderr("Cannot create a private state directory\n"); exit(2); }
         if server.effort.len == 0 { server.effort.append("max"); }
     } else { server.state.append(config::join_path(resolved, ".aster")); }
+    if cat.strict_isolation {
+        var isolated_home: u8[>..] = [];
+        if (!env("ASTER_HOME", isolated_home) || isolated_home.len == 0) && server.state.len > 0 {
+            if !setenv("ASTER_HOME", server.state[..]) { option_error("Cannot create strict isolation state"); }
+        }
+    }
     var timeout: u8[>..] = [];
     if env("ASTER_PERMISSION_ASK_TIMEOUT_SECS", timeout) {
         let seconds, ok = parse_int(timeout);

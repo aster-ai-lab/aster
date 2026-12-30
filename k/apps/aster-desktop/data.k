@@ -12,6 +12,7 @@ import aster_os;
 import aster_core.accounts;
 import aster_core.effect_log;
 import aster_core.session_catalog;
+import aster_core.session_groups;
 import aster_core.store;
 import aster_core.store_files;
 import aster_core.prefix;
@@ -207,6 +208,35 @@ fn list_threads(cwd: const u8[:], state: const u8[:], out: u8[>..]&) -> bool {
     out.append("{\"threads\":[");
     list_threads_into(cwd, state, seen_ids, first, out);
     out.append("],\"nextCursor\":null}");
+    return true;
+}
+
+fn sidebar_state_file(state: const u8[:]) -> u8[>..] {
+    return config::join_path(state, "desktop-sidebar-groups.jsonl");
+}
+
+fn read_sidebar_state(state: const u8[:], out: u8[>..]&) {
+    out.clear();
+    store::read_bounded(sidebar_state_file(state), 65536, out);
+}
+
+fn grouped_threads(cwd: const u8[:], state: const u8[:], out: u8[>..]&) -> bool {
+    var flat: u8[>..] = [];
+    if !list_threads(cwd, state, flat) { return false; }
+    var saved: u8[>..] = [];
+    read_sidebar_state(state, saved);
+    return session_groups::grouped_json(flat[..], saved[..], out);
+}
+
+fn sidebar_group_update(state: const u8[:], key: const u8[:], collapsed: bool, hidden: bool,
+                        out: u8[>..]&) -> bool {
+    var saved: u8[>..] = [];
+    read_sidebar_state(state, saved);
+    var next: u8[>..] = [];
+    if !session_groups::append_state(saved[..], key, collapsed, hidden, next) { return false; }
+    if !store::private_dir(state) || !store::write_private(sidebar_state_file(state), next[..]) { return false; }
+    format(out, "{\"key\":", value::quoted(key)[..], ",\"collapsed\":", collapsed,
+        ",\"hidden\":", hidden, "}");
     return true;
 }
 
@@ -486,6 +516,7 @@ fn search_threads(cwd: const u8[:], state: const u8[:], query: const u8[:], out:
 // Dynamic model & permission mode catalog loaded directly from K aster_core.config + accounts!
 fn agent_options(cwd: const u8[:], product: const u8[:], out: u8[>..]&, active_mode: const u8[:] = "yolo") {
     var cat = config::Catalog { desktop: true, .. };
+    if config::env_flag("ASTER_STRICT_ISOLATION") { config::enable_strict_isolation(cat); }
     var overlays: u8[][>..] = [];
     var cfg_file: u8[>..] = [];
     if !env("ASTER_CONFIG", cfg_file) && product == "ToWork" {

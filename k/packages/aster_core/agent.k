@@ -501,8 +501,7 @@ fn drive_inner(run: const Run&, log: effects::Journal&, history: u8[>..]&, total
     var duplicate_tool: u8[..64] = "";
     var incomplete_recovery_tool: u8[..64] = "";
     var screen = desktop::State { .. };
-    let ceiling: i64 = if run.unattended { 256 } else { 64 };
-    let limit = if run.max_turns > 0 { min(ceiling, run.max_turns) } else { ceiling };
+    let limit = policy::turn_limit(run.max_turns, run.unattended);
     while policy::remaining_budget(limit, totals.calls) > 0 {
         if sync::cancel_token_is_canceled(run.cancel) { return "cancelled"; }
         let updates = drain_controls(run, log, history);
@@ -705,15 +704,14 @@ fn drive_inner(run: const Run&, log: effects::Journal&, history: u8[>..]&, total
                 if progress.refused && !denied_batch { refused = 2; }
                 progress.refused = true;
                 denied_batch = true;
-            } else if ok {
-                if progress.refused && watch && (before.partial || after.partial) {
-                    if incomplete_recovery_tool.len == 0 {
-                        incomplete_recovery_tool.append(followup::prefix(call.name, 64));
-                    }
-                } else {
-                    progress.refused = false;
-                    incomplete_recovery_tool.clear();
-                }
+            } else if policy::clears_refusal_after_success(ok, watch, before.partial || after.partial) {
+                // A successful watched call is recovery progress even when a
+                // workspace snapshot is partial. The delta already records
+                // incomplete observation, while keeping refusal state here
+                // would turn a later unrelated denial into a fatal recovery
+                // error for the whole run.
+                progress.refused = false;
+                incomplete_recovery_tool.clear();
             }
             let cancelled = sync::cancel_token_is_canceled(run.cancel);
             if !effects::result(log, identity, call, ok, denied, cancelled, result, observation, exit_status, raw, photos.references, report, details, window) {

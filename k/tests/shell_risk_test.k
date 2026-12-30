@@ -65,3 +65,33 @@ fn test_shell_predicates_are_not_filename_patterns() {
         assert(shell_risk::refusal(command).len > 0);
     }
 }
+
+fn test_heredoc_bodies_are_not_scanned_as_shell_globs() {
+    for command in [
+        "cat > /tmp/cls-harness/package.json <<'EOF'\n{\n  \"name\": \"cls-harness\",\n  \"files\": [\"*.py\"]\n}\nEOF",
+        "python3 - <<'PY'\nimport json\nprint({\"pattern\": \"*.py\"})\nPY",
+        "grep -n pattern <<-EOF\n\t{\"pattern\": \"*.py\"}\nEOF",
+    ] {
+        assert(shell_risk::refusal(command).len == 0);
+    }
+    assert(shell_risk::refusal("cat > /tmp/x <<'EOF'\nrm -rf /\nEOF\nrm -rf /tmp/*").len > 0);
+    assert(shell_risk::refusal("sh -c <<'EOF'\nrm -rf /\nEOF").len > 0);
+    assert(shell_risk::refusal("echo \"literal << not a heredoc\"\nrm -rf /").len > 0);
+}
+
+fn test_read_only_globs_and_bounded_logs_do_not_require_review() {
+    for command in [
+        "ls -d /root/.npm/_npx/*/node_modules/playwright",
+        "wc -l vllm/v1/*.py vllm/v1/core/*.py",
+        "git log --oneline -20",
+        "grep \"$pattern\" src/file.k",
+        "curl -s http://main:8080/users?name=test",
+        "cd /app/vllm && ls vllm/v1/ && echo \"---\" && ls vllm/v1/core/ 2>/dev/null && echo \"---\" && wc -l vllm/v1/*.py vllm/v1/core/*.py 2>/dev/null | tail -20",
+    ] {
+        assert(shell_risk::refusal(command).len == 0);
+    }
+    for command in ["cat *", "cat \"$file\"", "rm -rf /tmp/*",
+        "python3 -c \"import json; print({\\\"pattern\\\": \\\"*.py\\\"})\""] {
+        assert(shell_risk::refusal(command).len > 0);
+    }
+}
