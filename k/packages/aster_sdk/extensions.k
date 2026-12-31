@@ -55,7 +55,8 @@ fn install(all: Registry[>..]&, owner: i64, workspace: const u8[:], peer: const 
     if !sync::cancel_token_valid(token) { return -1; }
     defer sync::cancel_token_release(token);
     var functions: u8[>..] = [];
-    let count = mcp::discover_one(workspace, peer, token, functions);
+    var failure: u8[>..] = [];
+    let count = mcp::discover_one(workspace, peer, token, functions, failure);
     if count < 0 || surfaces(registry).len + functions.len + 1 > 262144 { return -1; }
     var peers: connector::Declaration[>..] = [];
     var offers: Publication[>..] = [];

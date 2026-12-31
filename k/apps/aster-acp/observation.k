@@ -32,7 +32,7 @@ fn send_observation(s: Session&, kind: const u8[:], model: bool = false, status:
     else { body.append("null"); }
     if status.len > 0 { format(body, ",\"status\":\"", status, "\"}"); }
     else { body.append(",\"status\":null}"); }
-    notify("__aster/execution/observe", body);
+    notify_for(s.connection, "__aster/execution/observe", body[..]);
 }
 
 fn observe_step(s: Session&, event: const agent::Event&) {

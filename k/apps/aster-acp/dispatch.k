@@ -71,6 +71,10 @@ fn prompt(server: Server&, cat: const config::Catalog&, index: i64, id: const u8
         return;
     }
     let cmd, _ = commands::parts(text);
+    if s.connectors >= 0 && server.groups[s.connectors].thread != 0 {
+        invalid(id, "MCP discovery is in progress");
+        return;
+    }
     if rule && (server.unattended || commands::local(cmd)) {
         invalid(id, "outputSchema is supported only for ordinary model turns");
         return;
@@ -107,6 +111,11 @@ fn prompt(server: Server&, cat: const config::Catalog&, index: i64, id: const u8
     s.local_success = false;
     s.prompt_id.clear();
     s.prompt_id.append(prompt_id);
+    if cmd == "/mcp" && s.connectors >= 0 && server.groups[s.connectors].degraded &&
+        server.opening < 8 && server.remote.len <= 67108864 {
+        refresh_peers(server, s, id);
+        return;
+    }
     if s.generation && !resume && (cmd == "/imagine" || cmd == "/imagine-video") {
         let _, arg = commands::parts(text);
         if arg.len == 0 || arg.len > 4096 {
@@ -182,7 +191,7 @@ fn launch_job(server: Server&, cat: const config::Catalog&, index: i64, id: cons
     var peers: connector::Declaration[>..] = [];
     connections(server, s, peers);
     if s.circuit.id == 0 { s.circuit = breaker::create(cat.headless.max_failures, cat.headless.suspend_ms); }
-    let run = agent::Run {
+    var run = agent::Run {
         observe: observe,
         publish_plan: s.mode == 1 && !s.source_review && !resume && !server.unattended && compact == 0,
         owner: index, session: s.id, workspace: s.workspace, client_workspace: s.client_workspace, additional_directories: directories, root: s.state,
@@ -205,6 +214,7 @@ fn launch_job(server: Server&, cat: const config::Catalog&, index: i64, id: cons
         memory: cat.memory, headless: cat.headless, circuit: s.circuit, denies: s.denies, allows: s.allows,
         governance: copy(server.governance), profiles: profiles[..],
     };
+    run.mcp_summary.append(mcp_summary_for(server, s));
     let title = if !resume && !server.unattended && compact == 0 && (explicit_title || s.last_request.len > 0) {
         start_title(server, run, text, explicit_title)
     } else { sync::cancel_token_none() };
@@ -238,8 +248,8 @@ fn select_model(server: Server&, cat: const config::Catalog&, index: i64, id: co
     server.effort = s.effort;
     server.catalog_owner = index;
     server.client.refresh = true;
-    notify("_aster/session/tooling/update", commands::tooling(s.id, s.mode, "", offers(server, s), s.host));
-    if !server.client.model_discovery { notify("_aster/models/update", config::state(cat, selected, s.effort)); }
+    notify_for(s.connection, "_aster/session/tooling/update", commands::tooling(s.id, s.mode, "", offers(server, s), s.host));
+    if !server.client.model_discovery { notify_for(s.connection, "_aster/models/update", config::state(cat, selected, s.effort)); }
     return true;
 }
 
@@ -266,7 +276,7 @@ fn session_method(server: Server&, cat: const config::Catalog&, index: i64, id: 
             s.grants = 0;
             s.discard_grants = s.active;
         }
-        notify("_aster/session/tooling/update", commands::tooling(s.id, s.mode, "", offers(server, s), s.host));
+        notify_for(s.connection, "_aster/session/tooling/update", commands::tooling(s.id, s.mode, "", offers(server, s), s.host));
         update(s, str("{\"sessionUpdate\":\"current_mode_update\",\"currentModeId\":\"", mode_id(mode), "\"}"));
         if extension { send_result(id, str("{\"result\":{\"sessionId\":\"", s.id[..], "\",\"permissionPosture\":\"", mode_id(mode), "\"}}")); }
         else { send_result(id, "{}"); }
@@ -626,7 +636,7 @@ fn worker_event(server: Server&, cat: const config::Catalog&, event: const agent
         return;
     }
     if event.kind == agent::GOAL_ACTIVITY {
-        notify("_aster/goal/setup_activity", str("{\"sessionId\":\"", s.id[..], "\",\"stage\":", event.data, "}"));
+        notify_for(s.connection, "_aster/goal/setup_activity", str("{\"sessionId\":\"", s.id[..], "\",\"stage\":", event.data, "}"));
         return;
     }
     if event.kind == agent::JOB_START { start_shell(server, event); return; }
@@ -643,7 +653,7 @@ fn worker_event(server: Server&, cat: const config::Catalog&, event: const agent
         return;
     }
     if event.kind == agent::SCOPE_TREE_UPDATED {
-        notify("_aster/session/scope_tree/update", str("{\"sessionId\":", value::quoted(s.id)[..], ",\"scopeTree\":", event.data, "}"));
+        notify_for(s.connection, "_aster/session/scope_tree/update", str("{\"sessionId\":", value::quoted(s.id)[..], ",\"scopeTree\":", event.data, "}"));
         return;
     }
     if event.kind == agent::APPROVAL_EXPIRED {
@@ -665,7 +675,10 @@ fn worker_event(server: Server&, cat: const config::Catalog&, event: const agent
             }
             s.pending.clear();
             s.pending.append(event.key);
-            wire::emit(event.data);
+            // Permission requests are emitted after the request boundary. Keep
+            // them on the session's owning WebSocket generation instead of
+            // falling back to whichever connection became newest.
+            wire::emit_for(s.connection, event.data);
         }
         return;
     }

@@ -77,6 +77,9 @@ struct Session {
     watchdog: i64 = 0,
     done: sync::CancelToken = sync::CancelToken { .. },
     expired: sync::CancelToken = sync::CancelToken { .. },
+    // WebSocket notifications must follow the connection that opened or
+    // resumed this session. Stdio keeps this at zero.
+    connection: i64 = 0,
 }
 
 struct SuggestionSlot {
@@ -212,12 +215,26 @@ fn failure(id: const u8[:], code: i64, message: const u8[:], detail: const u8[:]
     wire::emit(str(data[..], "}}"), id);
 }
 
+fn failure_object(id: const u8[:], code: i64, message: const u8[:], detail: const u8[:]) {
+    var data = str("{\"jsonrpc\":\"2.0\",\"id\":", id, ",\"error\":{\"code\":", code,
+        ",\"message\":", value::quoted(message)[..]);
+    if detail.len > 0 { format(data, ",\"data\":", detail); }
+    wire::emit(str(data[..], "}}"), id);
+}
+
 fn invalid(id: const u8[:], detail: const u8[:]) {
     failure(id, -32602, "Invalid params", detail);
 }
 
 fn notify(method: const u8[:], data: const u8[:]) {
-    wire::emit(str("{\"jsonrpc\":\"2.0\",\"method\":\"", method, "\",\"params\":", data, "}"));
+    var packet = str("{\"jsonrpc\":\"2.0\",\"method\":\"", method, "\",\"params\":", data, "}");
+    // Synchronous request-side notifications belong to the request's
+    // connection. Async session notifications use notify_for below.
+    wire::emit_for(wire::incoming, packet[..]);
+}
+
+fn notify_for(generation: i64, method: const u8[:], data: const u8[:]) {
+    wire::emit_for(generation, str("{\"jsonrpc\":\"2.0\",\"method\":\"", method, "\",\"params\":", data, "}"));
 }
 
 fn update(session: const Session&, data: const u8[:], timeout: const u8[:] = "", extension: bool = false, current: bool = true, background: bool = false) {
@@ -231,7 +248,7 @@ fn update(session: const Session&, data: const u8[:], timeout: const u8[:] = "",
     }
     if timeout.len != 0 { format(params, ",\"aster/confirmationTimedOut\":", timeout); }
     params.append("}}");
-    notify(if extension { "_aster/session_notification" } else { "session/update" }, params);
+    notify_for(session.connection, if extension { "_aster/session_notification" } else { "session/update" }, params[..]);
 }
 
 fn text_update(session: const Session&, kind: const u8[:], text: const u8[:]) {
@@ -240,7 +257,7 @@ fn text_update(session: const Session&, kind: const u8[:], text: const u8[:]) {
 
 fn title_update(session: const Session&, title: const u8[:]) {
     if title.len == 0 { return; }
-    notify("_aster/session_notification", str("{\"sessionId\":\"", session.id[..],
+    notify_for(session.connection, "_aster/session_notification", str("{\"sessionId\":\"", session.id[..],
         "\",\"update\":{\"sessionUpdate\":\"session_summary_generated\",\"session_summary\":",
         value::quoted(title)[..], "},\"_meta\":{}}"));
 }
@@ -459,6 +476,9 @@ fn open_session(server: Server&, cat: const config::Catalog&, id: const u8[:], p
     }
     let core_start = clock_ns();
     var s = Session { .. };
+    if wire::enabled {
+        s.connection = if wire::incoming > 0 { wire::incoming } else { wire::request_generation(id) };
+    }
     s.engineering = if server.unattended { server.engineering } else { engineering::selection(meta, 4) };
     if s.engineering < 0 { invalid(id, "Invalid asterEngineering selection"); return; }
     s.denies.append(server.client.denies[..]);
@@ -688,6 +708,12 @@ fn open_session(server: Server&, cat: const config::Catalog&, id: const u8[:], p
                 ",\"activeGoalResumable\":", clear && active_goal && (!log.resumable || resumable),
                 ",\"unresolvedObligationIds\":", ids[..]);
             if error.len > 0 { format(result, ",\"recoveryError\":", value::quoted(error)[..]); }
+            format(result, ",\"mcpServers\":", mcp_meta_for(server, s));
+            result.append("},");
+        }
+        if !load {
+            result.append("\"_meta\":{\"mcpServers\":");
+            result.append(mcp_meta_for(server, s));
             result.append("},");
         }
         format(result, "\"modes\":{\"currentModeId\":\"", mode_id(s.mode), "\",\"availableModes\":[");

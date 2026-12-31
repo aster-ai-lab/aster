@@ -14,6 +14,7 @@ import time
 import unittest
 
 import replay
+from mcp_peer import serve
 from toolchain import EXE
 
 
@@ -169,7 +170,7 @@ class Agent(unittest.TestCase):
             self.assertEqual(fields[b"sec-websocket-accept"], base64.b64encode(expected))
         return stream, source
 
-    def receive(self, peer, opcode=1):
+    def receive(self, peer, opcode=1, notifications=None):
         stream, source = peer
         end = time.monotonic() + 40
         for _ in range(256):
@@ -193,6 +194,8 @@ class Agent(unittest.TestCase):
             value = json.loads(data)
             if "id" in value:
                 return value
+            if notifications is not None:
+                notifications.append(value)
         self.fail("No response")
 
     def call(self, peer, key, method, **params):
@@ -213,6 +216,50 @@ class Agent(unittest.TestCase):
         self.assertNotIn("mock/gpt", json.dumps(init["_meta"]["modelState"]))
         self.assertIsNone(init["_meta"]["defaultAuthMethodId"])
         self.assertTrue((self.root / ".aster/shell-agent.log").is_file())
+
+    def test_websocket_mcp_session_keeps_connection_after_async_discovery(self):
+        """A session completed after MCP discovery retains its opening connection."""
+        with serve("http", "synthetic-mcp-result", delay=.5) as (peer, declarations):
+            self.start()
+            first = self.connect()
+            init = rpc(1, "initialize", protocolVersion=1, clientCapabilities={})
+            first[0].sendall(packet(init))
+            self.assertEqual(self.receive(first)["result"]["protocolVersion"], 1)
+            self.assertEqual(self.call(first, 2, "authenticate", methodId="aster.api_key")["result"], {})
+            params = dict(cwd=str(self.cwd), mcpServers=declarations)
+            first[0].sendall(packet(rpc(3, "session/new", **params)))
+
+            # The delayed HTTP discovery keeps the original request pending
+            # while B connects and becomes the newest WebSocket generation.
+            second = self.connect()
+            second[0].sendall(packet(init))
+            self.assertEqual(self.receive(second)["result"]["protocolVersion"], 1)
+            self.assertEqual(self.call(second, 2, "authenticate", methodId="aster.api_key")["result"], {})
+            sid_b = self.call(second, 3, "session/new", cwd=str(self.cwd), mcpServers=[])["result"]["sessionId"]
+
+            first_packets = []
+            opened = self.receive(first, notifications=first_packets)
+            self.assertEqual(opened["id"], 3)
+            sid_a = opened["result"]["sessionId"]
+            self.assertEqual(peer.counters["initialize"], 1)
+            self.assertEqual(peer.counters["tools/list"], 1)
+
+            first[0].sendall(packet(rpc(4, "session/prompt", sessionId=sid_a,
+                                      prompt=[{"type": "text", "text": "MCP connection A"}],
+                                      _meta={"promptId": "mcp-connection-a"})))
+            second[0].sendall(packet(rpc(4, "session/set_mode", sessionId=sid_b, modeId="default")))
+            second_packets = []
+            self.assertEqual(self.receive(second, notifications=second_packets)["id"], 4)
+            response = self.receive(first, notifications=first_packets)
+            self.assertEqual(response.get("id"), 4)
+            self.assertIn("result", response, response)
+            second[0].sendall(packet(rpc(5, "session/set_mode", sessionId=sid_b, modeId="default")))
+            self.assertEqual(self.receive(second, notifications=second_packets)["id"], 5)
+            leaked = [packet for packet in second_packets
+                      if sid_a in json.dumps(packet, ensure_ascii=False)]
+            self.assertFalse(leaked, leaked)
+            self.assertTrue(any(packet.get("params", {}).get("sessionId") == sid_a
+                                for packet in first_packets if isinstance(packet, dict)), first_packets)
 
     def test_websocket_transport_authorization_does_not_sign_in_to_the_agent(self):
         self.env.pop("ASTER_API_KEY")

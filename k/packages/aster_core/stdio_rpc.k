@@ -20,19 +20,42 @@ root struct Peer {
     token: sync::CancelToken = sync::CancelToken { .. },
     document: u8[>..] = [],
     diagnostics: u8[>..] = [],
+    fail: u8[..32] = "",
+}
+
+fn set_fail(peer: Peer&, code: const u8[:]) {
+    peer.fail.clear();
+    if code.len <= peer.fail.cap { peer.fail.append(code); }
+}
+
+fn fail_code(peer: const Peer&) -> const u8[:] { return peer.fail[..]; }
+
+fn set_timeout(peer: Peer&, timeout: i64) -> bool {
+    peer.deadline = clock_ns() + timeout * 1000000;
+    return true;
+}
+
+fn reset_deadline(peer: Peer&, timeout: i64) -> bool {
+    if sync::cancel_token_is_canceled(peer.token) { set_fail(peer, "cancelled"); return false; }
+    if timeout <= 0 || timeout > 3600000 { set_fail(peer, "invalid_timeout"); return false; }
+    peer.fail.clear();
+    return set_timeout(peer, timeout);
 }
 
 fn open(peer: Peer&, argv: const u8[:], dir: const u8[:], token: sync::CancelToken, timeout: i64, lsp: bool,
         env: const u8[:] = "", augment_path: bool = false) -> bool {
-    if timeout <= 0 || timeout > 3600000 || sync::cancel_token_is_canceled(token) { return false; }
+    peer.fail.clear();
+    if sync::cancel_token_is_canceled(token) { set_fail(peer, "cancelled"); return false; }
+    if timeout <= 0 || timeout > 3600000 { set_fail(peer, "invalid_timeout"); return false; }
     peer.lsp = lsp;
-    peer.deadline = clock_ns() + timeout * 1000000;
+    set_timeout(peer, timeout);
     peer.token = token;
     let child_env = if augment_path { process::environment_with_augmented_path(env) } else { process::environment(env) };
     var child_argv: u8[>..] = [];
-    if augment_path && !process::resolve_argv(argv, child_argv, env) { return false; }
+    if augment_path && !process::resolve_argv(argv, child_argv, env) { set_fail(peer, "resolve_failed"); return false; }
     let launch_argv = if augment_path { child_argv[..] } else { argv };
-    return duplex::create(peer.io, launch_argv, dir, child_env[..]);
+    if !duplex::create(peer.io, launch_argv, dir, child_env[..]) { set_fail(peer, "spawn_failed"); return false; }
+    return true;
 }
 
 fn close(peer: Peer&) { duplex::close(peer.io); }
@@ -41,16 +64,28 @@ fn live(peer: const Peer&) -> bool {
     return clock_ns() < peer.deadline && !sync::cancel_token_is_canceled(peer.token);
 }
 
+fn mark_live(peer: Peer&) -> bool {
+    if sync::cancel_token_is_canceled(peer.token) { set_fail(peer, "cancelled"); return false; }
+    if clock_ns() >= peer.deadline { set_fail(peer, "timeout"); return false; }
+    return true;
+}
+
 fn send(peer: Peer&, message: const u8[:]) -> bool {
-    if message.len > 8388608 || !live(peer) { return false; }
+    if message.len > 8388608 { set_fail(peer, "protocol_error"); return false; }
+    if !mark_live(peer) { return false; }
     let frame = if peer.lsp { str("Content-Length: ", message.len, "\r\n\r\n", message) } else { str(message, "\n") };
     var sent = 0;
-    while sent < frame.len && live(peer) {
+    while sent < frame.len && mark_live(peer) {
         let n = duplex::push(peer.io, frame[sent..], 20);
-        if n < 0 { return false; }
+        if n < 0 {
+            if !mark_live(peer) { return false; }
+            set_fail(peer, "process_exited");
+            return false;
+        }
         sent += n;
     }
-    return sent == frame.len;
+    if sent != frame.len { return mark_live(peer); }
+    return true;
 }
 
 fn size(headers: const u8[:]) -> i64 {
@@ -67,14 +102,14 @@ fn size(headers: const u8[:]) -> i64 {
 
 fn receive(peer: Peer&, bytes: u8[>..]&) -> bool {
     loop {
-        if !live(peer) { return false; }
+        if !mark_live(peer) { return false; }
         let prefix = peer.pos;
         if peer.lsp {
             let end = find(peer.incoming[prefix..], "\r\n\r\n");
-            if end > 8192 || (end < 0 && peer.incoming.len - prefix > 8192) { return false; }
+            if end > 8192 || (end < 0 && peer.incoming.len - prefix > 8192) { set_fail(peer, "protocol_error"); return false; }
             if end >= 0 {
                 let count = size(peer.incoming[prefix..prefix + end]);
-                if count < 0 { return false; }
+                if count < 0 { set_fail(peer, "protocol_error"); return false; }
                 let start = prefix + end + 4;
                 if peer.incoming.len >= start + count {
                     bytes.append(peer.incoming[start..start + count]);
@@ -93,9 +128,13 @@ fn receive(peer: Peer&, bytes: u8[>..]&) -> bool {
         }
         if peer.incoming.len == peer.pos { peer.incoming.clear(); peer.pos = 0; }
         let n = duplex::pull(peer.io, peer.incoming, 20);
-        if n < 0 { return false; }
+        if n < 0 {
+            if !mark_live(peer) { return false; }
+            set_fail(peer, "process_exited");
+            return false;
+        }
         peer.total += n;
-        if peer.total > 16777216 || peer.incoming.len - peer.pos > 8404992 { return false; }
+        if peer.total > 16777216 || peer.incoming.len - peer.pos > 8404992 { set_fail(peer, "protocol_error"); return false; }
     }
 }
 
@@ -150,24 +189,28 @@ fn process_event(peer: Peer&, packet: json::Node?, method: const u8[:]) -> bool 
 // A negative request id means wait for the matching diagnostic notification.
 fn reply(peer: Peer&, id: i64, response: u8[>..]&) -> bool {
     for _ in 4096 {
-        if !live(peer) { return false; }
+        if !mark_live(peer) { return false; }
         if id < 0 && peer.diagnostics.len > 0 { response.append(peer.diagnostics[..]); return true; }
         var line: u8[>..] = [];
         if !receive(peer, line) { return false; }
         var nodes: json::Node[>..] = [];
         var buf: u8[>..] = [];
         let packet, err = json::parse(line, nodes, buf);
-        if err.len != 0 || value::text(packet, "jsonrpc") != "2.0" { return false; }
+        if err.len != 0 || value::text(packet, "jsonrpc") != "2.0" { set_fail(peer, "protocol_error"); return false; }
         let method = str(value::text(packet, "method"));
         if method.len > 0 {
-            if !process_event(peer, packet, method) { return false; }
+            if !process_event(peer, packet, method) {
+                if peer.fail.len == 0 { set_fail(peer, "protocol_error"); }
+                return false;
+            }
             continue;
         }
-        if id < 0 || value::number(packet, "id", -1) != id || json::member(packet, "error") { return false; }
+        if id < 0 || value::number(packet, "id", -1) != id || json::member(packet, "error") { set_fail(peer, "call_failed"); return false; }
         let result = json::member(packet, "result");
-        if !result { return false; }
+        if !result { set_fail(peer, "protocol_error"); return false; }
         value::write(response, result);
-        return live(peer);
+        return mark_live(peer);
     }
+    set_fail(peer, "protocol_error");
     return false;
 }

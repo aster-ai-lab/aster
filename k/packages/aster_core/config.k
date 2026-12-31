@@ -510,7 +510,13 @@ fn parse(source: const u8[:], cat: Catalog&, trusted: bool) -> bool {
         if field.raw == "mcp_servers" {
             var declaration = input;
             if !acl::group(input, op.tag) { return false; }
-            connector::parse(declaration, label, trusted, cat.connectors);
+            var field_error: u8[>..] = [];
+            if !connector::parse_detail(declaration, label, trusted, cat.connectors, field_error) {
+                if trusted {
+                    format(cat.error, "Invalid or unsupported mcp_servers field '", field_error[..], "' in server '", label[..], "'");
+                    return false;
+                }
+            }
             continue;
         }
         if field.raw != "providers" {

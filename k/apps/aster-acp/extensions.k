@@ -87,6 +87,35 @@ fn reply_local(s: Session&, id: const u8[:], text: const u8[:]) {
     send_result(id, str("{\"stopReason\":\"end_turn\",\"_meta\":{", key[..], "\"usage\":{\"inputTokens\":0,\"outputTokens\":0,\"totalTokens\":0,\"modelCalls\":0}}}"));
 }
 
+fn mcp_status_lines(statuses_json: const u8[:]) -> u8[>..] {
+    var out = str("\n\nMCP servers:\n");
+    var doc: json::Node[>..] = [];
+    var raw: u8[>..] = [];
+    let root, err = json::parse(statuses_json, doc, raw);
+    guard root else {
+        out.append("  (connector status unavailable)\n");
+        return out;
+    }
+    if err.len != 0 || !value::is_array(root) {
+        out.append("  (connector status unavailable)\n");
+        return out;
+    }
+    if root.first == null { out.append("  (no MCP servers configured for this session)\n"); }
+    json::each(root) { entry =>
+        let name = value::text(entry, "name");
+        let state = value::text(entry, "state");
+        if state == "ready" {
+            out.append(str("  - ", name, ": ready (", value::number(entry, "tool_count", 0), " tools)\n"));
+        } else if state == "disabled" {
+            out.append(str("  - ", name, ": disabled\n"));
+        } else {
+            out.append(str("  - ", name, ": unavailable [", value::text(entry, "reason_code"), "] ",
+                value::text(entry, "detail"), " (retryable=", value::flag(entry, "retryable"), ")\n"));
+        }
+    }
+    return out;
+}
+
 fn local_command(server: Server&, index: i64, cat: const config::Catalog&, id: const u8[:], text: const u8[:], remote: const u8[:]) -> bool {
     let s: Session& = server.sessions[index];
     let command, arg = commands::parts(text);
@@ -166,7 +195,9 @@ fn local_command(server: Server&, index: i64, cat: const config::Catalog&, id: c
         s.measured_context = false;
         reply_local(s, id, str("Cleared ", cleared, " messages from model context. Saved chat history is retained."));
     } else if command == "/mcp" {
-        reply_local(s, id, commands::listing(commands::tools_list(s.mode, remote, s.host), true));
+        var report = commands::listing(commands::tools_list(s.mode, remote, s.host), true);
+        report.append(mcp_status_lines(mcp_meta_for(server, s))[..]);
+        reply_local(s, id, report);
     }
     else { reply_local(s, id, str("Unknown command: ", command, "\nType /help for available commands.")); }
     return true;
@@ -184,14 +215,14 @@ fn token_usage(s: Session&, data: const u8[:], stop: const u8[:], evidence: cons
     var meta = str("\"_meta\":{\"agentTimestampMs\":", time_ns() / 1000000, ",\"turnStartMs\":", s.start_ms, ",\"promptId\":", key[..]);
     if s.language.len > 0 { format(meta, ",\"outputLanguage\":", value::quoted(s.language)[..]); }
     meta.push('}');
-    notify("_aster/session_notification", str("{\"sessionId\":\"", s.id[..], "\",\"update\":{\"sessionUpdate\":\"model_info\",\"inputTokens\":", input,
+    notify_for(s.connection, "_aster/session_notification", str("{\"sessionId\":\"", s.id[..], "\",\"update\":{\"sessionUpdate\":\"model_info\",\"inputTokens\":", input,
         ",\"outputTokens\":", output, ",\"totalTokens\":", input + output, ",\"sessionTotalTokens\":", s.usage.input + s.usage.output, "},", meta[..], "}"));
     let forced = effects::forced_stop(stop);
     if stop == "end_turn" || forced.len > 0 {
         let terminal = if evidence.verdict == 1 { "verified" } else if evidence.verdict == 2 { "unverified" } else { "narrative" };
         let status = if evidence.verdict == 1 { "passed" } else { "skipped" };
         let reason = if forced.len > 0 { str(",\"forced\":", value::quoted(forced)[..]) } else { str("") };
-        notify("_aster/turn/outcome", str("{\"sessionId\":\"", s.id[..], "\",\"promptId\":", key[..],
+        notify_for(s.connection, "_aster/turn/outcome", str("{\"sessionId\":\"", s.id[..], "\",\"promptId\":", key[..],
             ",\"outcome\":{\"sessionUpdate\":\"turn_outcome\",\"terminal\":\"", terminal, "\",\"status\":\"", status,
             "\",\"requiredChecks\":", evidence.checks, ",\"failedChecks\":0", reason[..], "}}"));
     }

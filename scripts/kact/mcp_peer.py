@@ -8,6 +8,7 @@ import http.server
 import json
 import queue
 import threading
+import time
 import uuid
 
 
@@ -25,6 +26,7 @@ class Endpoint(http.server.ThreadingHTTPServer):
         self.counters = {name: 0 for name in ["initialize", "tools/list", "tools/call", "notifications/initialized",
                                               "unknown", "bad_header", "delete", "session_echo", "get", "events"]}
         self.sessions = set()
+        self.delay = 0.0
 
     def response(self, request):
         method = request["method"]
@@ -119,6 +121,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send(413)
             return
         request = json.loads(self.rfile.read(size))
+        if self.server.delay > 0:
+            time.sleep(self.server.delay)
         legacy = self.server.case == "mcp_sse"
         sid = None
         if legacy:
@@ -153,8 +157,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 
 @contextlib.contextmanager
-def serve(case, value):
+def serve(case, value, delay=0.0):
     with Endpoint(case, value) as peer:
+        peer.delay = delay
         thread = threading.Thread(target=peer.serve_forever, args=(.05,), daemon=True)
         thread.start()
         try:

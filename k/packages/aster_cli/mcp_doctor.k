@@ -15,39 +15,47 @@ import .mcp_config;
 
 // Streamable HTTP discovers protocol support first. A method-not-found
 // response means continue with the legacy initialize exchange.
-fn remote_probe(item: const connector::Declaration&, token: sync::CancelToken) -> bool {
+// Return 1 when discovery is understood, 0 when the endpoint requires the
+// regular initialize exchange, and -1 for an unreachable or invalid endpoint.
+fn remote_probe(item: const connector::Declaration&, token: sync::CancelToken) -> i64 {
     var stream = agent_http::Stream { .. };
     var headers: u8[>..] = [];
     let until = clock_ns() + 5000000000;
     let frame = """{"jsonrpc":"2.0","id":0,"method":"server/discover","params":{}}""";
     let status = bridge_http::open("POST", item.url, item.headers, frame, "", "", token, until, stream, headers);
-    if status <= 0 { return false; }
+    if status <= 0 { return -1; }
     defer agent_http::stream_close(stream);
-    if status < 200 || status >= 300 { return false; }
+    // Some MCP servers reject discovery until a session exists. Preserve the
+    // normal initialize fallback for those endpoint-level responses while
+    // keeping authentication and server failures visible to doctor.
+    if status == 400 || status == 404 || status == 405 { return 0; }
+    if status < 200 || status >= 300 { return -1; }
     var raw: u8[>..] = [];
     var buf: u8[8192] = [0; 8192];
     loop {
         let left = bridge_http::remaining(until);
-        if left == 0 { return false; }
+        if left == 0 { return -1; }
         let n = agent_http::stream_read(stream, buf[..], left);
         if n == 0 { break; }
-        if n < 0 || raw.len + n > 1048576 { return false; }
+        if n < 0 || raw.len + n > 1048576 { return -1; }
         raw.append(buf[..n]);
     }
     var doc: json::Node[>..] = [];
     var text: u8[>..] = [];
     let root, err = json::parse(raw, doc, text);
-    return err.len == 0 && value::text(root, "jsonrpc") == "2.0" && value::number(root, "id", -1) == 0 &&
-        (value::is_object(json::member(root, "result")) || value::number(json::member(root, "error"), "code") == -32601);
+    if err.len != 0 || value::text(root, "jsonrpc") != "2.0" || value::number(root, "id", -1) != 0 { return -1; }
+    if value::is_object(json::member(root, "result")) { return 1; }
+    return if value::number(json::member(root, "error"), "code") == -32601 { 0 } else { -1 };
 }
 
 fn probe(work: const u8[:], item: const connector::Declaration&) -> i64 {
     if !mcp::allowed(work, item) { return -2; }
     var token = sync::cancel_token_new();
     defer sync::cancel_token_release(token);
-    if item.url.len > 0 && !item.legacy && !remote_probe(item, token) { return -1; }
+    if item.url.len > 0 && !item.legacy && remote_probe(item, token) < 0 { return -1; }
     var tools: u8[>..] = [];
-    return mcp::discover_one(work, item, token, tools);
+    var failure: u8[>..] = [];
+    return mcp::discover_one(work, item, token, tools, failure);
 }
 
 fn diagnose(work: const u8[:], user: const u8[:], count: i64, items: const Server[:], disabled: const u8[:], name: const u8[:], machine: bool) -> i32 {

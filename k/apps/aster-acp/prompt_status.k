@@ -54,7 +54,7 @@ fn remember(server: Server&, index: i64, prompt: const u8[:], stop: const u8[:],
     if free >= 0 { server.receipts[free] = receipt; }
     else { server.receipts.push(receipt); }
     if stop.len > 0 && server.client.terminal_markdown {
-        notify("_aster/session/prompt_complete", completion(server.sessions[index].id, receipt));
+        notify_for(server.sessions[index].connection, "_aster/session/prompt_complete", completion(server.sessions[index].id, receipt));
     }
 }
 

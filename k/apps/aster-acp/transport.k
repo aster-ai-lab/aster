@@ -96,6 +96,17 @@ fn request_id(id: const u8[:]) -> u8[>..] {
     return str("[", incoming, ",", id, "]");
 }
 
+// Deferred work keeps the request id after the reader has moved on. Recover
+// its connection generation so a session opened after MCP discovery retains
+// the same notification route as the original request.
+fn request_generation(id: const u8[:]) -> i64 {
+    if !enabled || id.len < 4 || id[0] != '[' || id[id.len - 1] != ']' { return 0; }
+    let comma = find(id, ",");
+    if comma <= 1 { return 0; }
+    let generation, valid = parse_int(id[1..comma]);
+    return if valid && generation > 0 { generation } else { 0 };
+}
+
 fn deliver(generation: i64, message: const u8[:]) {
     for peer, i in peers {
         if !policy::agent_recipient(peer.ready, generation, peer.generation) { continue; }
@@ -114,6 +125,15 @@ fn emit(message: const u8[:], id: const u8[:] = "") {
     var payload: u8[>..] = [];
     let target = reply_target(id, message, payload);
     if target > 0 { deliver(target, payload); }
+}
+
+// Notifications produced after the request boundary must retain the session's
+// connection generation. The global latest-opened connection is only a
+// fallback for process-wide events with no session owner.
+fn emit_for(generation: i64, message: const u8[:]) {
+    if !enabled { print(message); flush_stdout(); return; }
+    if generation > 0 { deliver(generation, message); }
+    else { emit(message); }
 }
 
 fn reply_target(id: const u8[:], message: const u8[:], payload: u8[>..]&) -> i64 {

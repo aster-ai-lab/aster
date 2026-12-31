@@ -95,7 +95,7 @@ fn emit_model_catalog(server: const Server&, cat: const config::Catalog&) {
     if server.reader_done { return; }
     let i = server.catalog_owner;
     if i < 0 { notify("_aster/models/update", config::state(cat, cat.current, server.effort)); }
-    else { notify("_aster/models/update", config::state(cat, server.sessions[i].model, server.sessions[i].effort)); }
+    else { notify_for(server.sessions[i].connection, "_aster/models/update", config::state(cat, server.sessions[i].model, server.sessions[i].effort)); }
 }
 
 fn refresh_model(server: Server&, cat: config::Catalog&) {

@@ -10,7 +10,7 @@ fn replay_frame(s: const Session&, row: const transcript::Row&, data: const u8[:
     let packet = str("{", schema, "\"sessionId\":\"", s.id[..], "\",\"update\":", data,
         ",\"_meta\":{\"isReplay\":true,\"entryId\":\"", transcript::entry_id(row)[..], "\",\"factSeq\":", row.first,
         ",\"origin\":\"core.transcript_page\",\"digest\":\"", row.digest[..], "\"}}");
-    notify(if typed { "_aster/session/transcript/update" } else { "session/update" }, packet);
+    notify_for(s.connection, if typed { "_aster/session/transcript/update" } else { "session/update" }, packet[..]);
 }
 
 fn replay_text(s: const Session&, row: const transcript::Row&, kind: const u8[:], node: json::Node?) {

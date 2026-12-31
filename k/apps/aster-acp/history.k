@@ -93,7 +93,7 @@ fn history_result(server: Server&, event: const agent::Event&) {
             client_workspace: s.client_workspace, connectors: s.connectors, host: s.host, wiki_root: s.wiki_root,
             role: s.role, source_review: s.source_review, model: s.model, mode: s.mode,
             confirmation_sec: s.confirmation_sec, documents: s.documents, denies: s.denies, allows: s.allows,
-            engineering: s.engineering, language: s.language, .. };
+            engineering: s.engineering, language: s.language, connection: s.connection, .. };
         child.directory.append(event.directory);
         server.sessions.push(child);
     }

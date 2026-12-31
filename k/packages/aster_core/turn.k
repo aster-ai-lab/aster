@@ -204,6 +204,7 @@ struct Run {
     protocol_image: u8[..71] = "",
     protocol_base: u8[..64] = "",
     protocol_checkpoint: u8[..256] = "",
+    mcp_summary: u8[..8192] = "",
 }
 
 struct Submission {

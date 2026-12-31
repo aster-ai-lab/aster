@@ -24,7 +24,7 @@ fn queue_changed(server: const Server&, index: i64, started: bool, text: const u
     }
     if count > 0 { body.push(']'); }
     body.push('}');
-    notify("_aster/queue/changed", body);
+    notify_for(s.connection, "_aster/queue/changed", body[..]);
 }
 
 fn invalidate_urgent(server: Server&, index: i64) {

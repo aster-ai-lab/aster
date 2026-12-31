@@ -13,6 +13,7 @@ struct Declaration {
     command: u8[] = "",
     args: u8[] = "[]",
     timeout: i64 = 60,
+    startup_timeout: i64 = 15,
     enabled: bool = true,
     host: bool = false,
     directory: u8[] = "",
@@ -44,9 +45,12 @@ fn arguments(input: acl::Scanner&, out: u8[>..]&) -> bool {
     }
 }
 
-fn parse(input: acl::Scanner&, name: const u8[:], host: bool, list: Declaration[>..]&) -> bool {
-    if name.len == 0 || name.len > 128 || list.len >= 64 { return false; }
-    for c in name { if !ascii::is_alnum(c) && !contains("_.-", c) { return false; } }
+fn parse_detail(input: acl::Scanner&, name: const u8[:], host: bool, list: Declaration[>..]&, field_error: u8[>..]&) -> bool {
+    if name.len == 0 || name.len > 128 || list.len >= 64 {
+        field_error.append("name");
+        return false;
+    }
+    for c in name { if !ascii::is_alnum(c) && !contains("_.-", c) { field_error.append("name"); return false; } }
     var program: u8[>..] = [];
     var args: u8[>..] = [];
     var transport: u8[>..] = [];
@@ -57,54 +61,70 @@ fn parse(input: acl::Scanner&, name: const u8[:], host: bool, list: Declaration[
     var env_map: u8[>..] = [];
     var enabled = true;
     var timeout = 60;
+    var startup = 15;
     var seen: u8[>..] = [];
     loop {
         let field = acl::next(input);
         if field.tag == '}' { break; }
         if field.tag == ',' { continue; }
-        if field.tag != 'w' || acl::next(input).tag != '=' { return false; }
+        if field.tag != 'w' || acl::next(input).tag != '=' {
+            field_error.append("declaration");
+            return false;
+        }
         let token = str(" ", field.raw, " ");
-        if find(seen[..], token[..]) >= 0 { return false; }
+        if find(seen[..], token[..]) >= 0 { field_error.append(field.raw); return false; }
         seen.append(token[..]);
         if field.raw == "args" {
-            if !arguments(input, args) { return false; }
+            if !arguments(input, args) { field_error.append("args"); return false; }
         } else if field.raw == "command" {
-            if !acl::scalar(input, false, program) { return false; }
+            if !acl::scalar(input, false, program) { field_error.append("command"); return false; }
         } else if field.raw == "transport" {
-            if !acl::scalar(input, false, transport) { return false; }
+            if !acl::scalar(input, false, transport) { field_error.append("transport"); return false; }
         } else if field.raw == "url" {
-            if !acl::scalar(input, host, url) { return false; }
+            if !acl::scalar(input, host, url) { field_error.append("url"); return false; }
         } else if field.raw == "headers" {
-            if !acl_pairs(input, host, header_map, headers, true) { return false; }
+            if !acl_pairs(input, host, header_map, headers, true) { field_error.append("headers"); return false; }
         } else if field.raw == "env" {
-            if !acl_pairs(input, host, env_map, environment, false) { return false; }
+            if !acl_pairs(input, host, env_map, environment, false) { field_error.append("env"); return false; }
         } else if field.raw == "enabled" {
             let value = acl::next(input);
-            if value.raw != "false" && value.raw != "true" { return false; }
+            if value.raw != "false" && value.raw != "true" { field_error.append("enabled"); return false; }
             enabled = value.raw == "true";
         } else if field.raw == "tool_timeout_secs" {
             var encoded: u8[>..] = [];
-            if !acl::scalar(input, false, encoded) { return false; }
+            if !acl::scalar(input, false, encoded) { field_error.append("tool_timeout_secs"); return false; }
             let seconds, ok = parse_int(encoded);
-            if !ok || seconds < 1 || seconds > 3600 { return false; }
+            if !ok || seconds < 1 || seconds > 3600 { field_error.append("tool_timeout_secs"); return false; }
             timeout = seconds;
-        } else { return false; }
+        } else if field.raw == "startup_timeout_secs" {
+            var encoded: u8[>..] = [];
+            if !acl::scalar(input, false, encoded) { field_error.append("startup_timeout_secs"); return false; }
+            let seconds, ok = parse_int(encoded);
+            if !ok || seconds < 1 || seconds > 120 { field_error.append("startup_timeout_secs"); return false; }
+            startup = seconds;
+        } else { field_error.append(field.raw); return false; }
     }
     if transport[..] == "stdio" {
-        if program.len == 0 || program.len > 4096 || url.len > 0 || headers.len > 0 { return false; }
+        if program.len == 0 || program.len > 4096 || url.len > 0 || headers.len > 0 { field_error.append("command"); return false; }
     } else {
         if (transport[..] != "http" && transport[..] != "streamable-http" && transport[..] != "streamable_http") ||
-            !target(url) || program.len > 0 || args.len > 0 || environment.len > 0 { return false; }
+            !target(url) || program.len > 0 || args.len > 0 || environment.len > 0 { field_error.append("transport"); return false; }
     }
     if header_map.len == 0 { header_map.append("{}"); }
     if env_map.len == 0 { env_map.append("{}"); }
-    for c in program { if c < 32 || c == 127 { return false; } }
+    for c in program { if c < 32 || c == 127 { field_error.append("command"); return false; } }
     if args.len == 0 { args.append("[]"); }
-    for item in list { if item.name == name { return false; } }
-    list.push(Declaration { name: name, command: program[..], args: args[..], timeout: timeout, enabled: enabled, host: host,
+    for item in list { if item.name == name { field_error.append("name"); return false; } }
+    list.push(Declaration { name: name, command: program[..], args: args[..], timeout: timeout, startup_timeout: startup,
+        enabled: enabled, host: host,
         url: url[..], legacy: transport[..] == "http", headers: headers[..], environment: environment[..],
         header_map: header_map[..], env_map: env_map[..], .. });
     return true;
+}
+
+fn parse(input: acl::Scanner&, name: const u8[:], host: bool, list: Declaration[>..]&) -> bool {
+    var ignored: u8[>..] = [];
+    return parse_detail(input, name, host, list, ignored);
 }
 
 fn digest(workspace: const u8[:], item: const Declaration&) -> u8[>..] {
@@ -147,8 +167,10 @@ fn session(entries: json::Node?, out: Declaration[>..]&) -> bool {
         let name = value::text(source, "name");
         let kind = value::text(source, "type");
         let meta = json::member(source, "_meta");
-        let ttl = if json::member(meta, "aster/toolTimeoutSecs") { value::number(meta, "aster/toolTimeoutSecs") } else { 60 };
-        if !identifier(name) || out.len >= 64 || ttl < 1 || ttl > 3600 { return false; }
+        if meta && !value::is_object(meta) { return false; }
+        let ttl = if json::member(meta, "aster/toolTimeoutSecs") { value::number(meta, "aster/toolTimeoutSecs", -1) } else { 60 };
+        let startup = if json::member(meta, "aster/startupTimeoutSecs") { value::number(meta, "aster/startupTimeoutSecs", -1) } else { 15 };
+        if !identifier(name) || out.len >= 64 || ttl < 1 || ttl > 3600 || startup < 1 || startup > 120 { return false; }
         for prev in out { if prev.name == name { return false; } }
         var raw: u8[>..] = [];
         var fields: u8[>..] = [];
@@ -156,7 +178,7 @@ fn session(entries: json::Node?, out: Declaration[>..]&) -> bool {
             let url = value::text(source, "url");
             if !value::fields(source, " name type url headers _meta ") || !target(url) ||
                 !client_pairs(json::member(source, "headers"), fields, raw, true) { return false; }
-            out.push(Declaration { name: name, timeout: ttl, host: true, url: url, legacy: kind == "sse",
+            out.push(Declaration { name: name, timeout: ttl, startup_timeout: startup, host: true, url: url, legacy: kind == "sse",
                     headers: raw[..], header_map: fields[..], .. });
         } else {
             if (kind != "" && kind != "stdio") || !value::fields(source, " name type command args env _meta ") { return false; }
@@ -175,7 +197,7 @@ fn session(entries: json::Node?, out: Declaration[>..]&) -> bool {
             }
             let encoded = if args { value::encode(args) } else { str("[]") };
             if encoded.len > 65536 { return false; }
-            out.push(Declaration { name: name, command: command, args: encoded[..], timeout: ttl, host: true,
+            out.push(Declaration { name: name, command: command, args: encoded[..], timeout: ttl, startup_timeout: startup, host: true,
                 environment: raw[..], env_map: fields[..], .. });
         }
     }
