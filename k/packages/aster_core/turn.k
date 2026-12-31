@@ -205,6 +205,7 @@ struct Run {
     protocol_base: u8[..64] = "",
     protocol_checkpoint: u8[..256] = "",
     mcp_summary: u8[..8192] = "",
+    session_rules: u8[..16384] = "",
 }
 
 struct Submission {
@@ -240,6 +241,7 @@ struct Usage {
     incomplete: bool = false,
     verdict: i64 = 0,
     checks: i64 = 0,
+    new_session_rules: u8[..4096] = "",
 }
 
 // Copy only the accounting fields. A child's checks, grants and terminal

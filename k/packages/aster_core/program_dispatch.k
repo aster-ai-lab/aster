@@ -44,7 +44,7 @@ fn run_program(parent: const Run&, program: const model::Call&, raw: const u8[:]
     var task = programs::Script { .. };
     var error: u8[>..] = [];
     let ready = programs::prepare(parent, args, task, error);
-    if !tools::authorize(parent, program, raw, args, result, timeout_meta, declined, totals.grants) {
+    if !tools::authorize(parent, program, raw, args, result, timeout_meta, declined, totals) {
         return false;
     }
     executing(parent, program);

@@ -407,8 +407,7 @@ fn reply_unsupported(sock: i64, id: const u8[:], method: const u8[:]) {
 }
 
 fn unsupported_rpc(method: const u8[:]) -> bool {
-    return method == "market" ||
-        method == "agents.mentions" || method == "projects.archiveThreads" ||
+    return method == "agents.mentions" || method == "projects.archiveThreads" ||
         method == "threads.updateQueue" || method == "threads.cancelQueued" ||
         method == "threads.rollback" || method == "threads.rewindFiles" ||
         method == "threads.sideQuestion" || method == "workspace.watch" || method == "workspace.terminal";
@@ -896,6 +895,15 @@ fn start_thread(hub: Hub&, cidx: i64, id: const u8[:], input: json::Node?, works
     let opts = json::member(input, "options");
     let model = value::text(opts, "model");
     let mode = value::text(opts, "mode");
+    var servers: u8[>..] = [];
+    if json::member(opts, "connector") {
+        let selected = value::text(opts, "connector");
+        if automatic || task_run || hub.clients[cidx].lan || agent_id != "aster" || selected.len == 0 ||
+           !desktopcatalog::market(state, null, selected, servers) {
+            if !automatic { reply_rpc_error(sock, id, "forbidden", "Select an installed connector in a local Aster chat"); }
+            return false;
+        }
+    }
     let slot = alloc_live(hub);
     if slot < 0 {
         if !automatic { send_text(sock, str("{\"id\":", id[..], ",\"error\":{\"code\":\"busy\",\"message\":\"Too many active threads\"}}")); }
@@ -925,7 +933,7 @@ fn start_thread(hub: Hub&, cidx: i64, id: const u8[:], input: json::Node?, works
     let runtime_state = if agent_id == "aster" { quick_state[..] } else { state };
     if has_acp && agent_id == "aster" {
         let mode_val = if mode.len > 0 { str(mode) } else { str("yolo") };
-        let claimed = claim_standby(hub, slot, base, native_id[..], true, model, mode_val[..], blocks[..], false, false,
+        let claimed = servers.len == 0 && claim_standby(hub, slot, base, native_id[..], true, model, mode_val[..], blocks[..], false, false,
             workspace, state, product, cmd_ch, ready_ch, worker);
         if !claimed {
             cmd_ch = channel::open_bytes(32, 1048576);
@@ -939,6 +947,7 @@ fn start_thread(hub: Hub&, cidx: i64, id: const u8[:], input: json::Node?, works
                 model: model,
                 mode: mode_val[..],
                 prompt: blocks[..],
+                servers: servers[..],
                 product: product,
                 cmd_ch: cmd_ch,
                 ready_ch: channel::ByteChannel { id: 0 },
@@ -2488,9 +2497,26 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
         }
         return;
     }
-    if method == "connectors" {
+    if method == "connectors" || method == "market" {
+        if hub.clients[cidx].lan || !desktopharness::settings(state, "aster").enabled {
+            reply_rpc_error(sock, id, "forbidden", "Connector settings require a local Aster client");
+            return;
+        }
+        let action = value::text(params, "action");
+        if method == "market" && (action == "browse" || action == "detail") {
+            if value::text(params, "kind") != "connector" { reply_unsupported(sock, id, method); return; }
+            let task = AsyncRpcTask { connection: hub.clients[cidx].connection, cidx: cidx, id: id[..], method: method,
+                arg1: value::encode(params)[..], arg2: "", workspace: workspace, product: product };
+            thread_spawn(async_rpc_worker, copy(task));
+            return;
+        }
         var out: u8[>..] = [];
-        desktopcatalog::connectors(out);
+        let ok = if method == "connectors" { desktopcatalog::connectors(params, out) }
+            else { desktopcatalog::market(state, params, "", out) };
+        if !ok {
+            reply_rpc_error(sock, id, "bad_request", "Cannot apply this connector request. Check its name, command or public URL and reload the installed list.");
+            return;
+        }
         send_text(sock, str("{\"id\":", id[..], ",\"result\":", out[..], "}"));
         return;
     }
@@ -3104,6 +3130,12 @@ thread_fn async_rpc_worker(task: AsyncRpcTask) {
     } else if task.method[..] == "agents.refresh" {
         desktopacp::refresh_agents(task.state, task.product, out);
         format(payload, "{\"id\":", task.id[..], ",\"result\":", out[..], "}");
+    } else if task.method[..] == "market" {
+        if desktopcatalog::registry(task.arg1, out) {
+            format(payload, "{\"id\":", task.id[..], ",\"result\":", out[..], "}");
+        } else {
+            format(payload, "{\"id\":", task.id[..], ",\"error\":{\"code\":\"market_unavailable\",\"message\":\"Connector catalog unavailable. Retry or open Installed.\"}}");
+        }
     } else if task.method[..] == "providers.probe" {
         let status = desktopproviders::probe(task.arg1, out);
         format(payload, "{\"id\":", task.id[..], ",\"result\":{\"status\":", value::quoted(status)[..]);

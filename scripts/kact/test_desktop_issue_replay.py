@@ -713,6 +713,108 @@ class DesktopReplay(unittest.TestCase):
         self.assertEqual(json.loads(marker.read_text(encoding="utf-8")), [["--acp"], "initialize"])
 
     @unittest.skipIf(os.name == "nt", "POSIX shell deletion syntax")
+    def connector_peer(self):
+        peer = self.root / "本地 MCP.py"
+        peer.write_text("""import json, sys
+from pathlib import Path
+for line in sys.stdin:
+    request = json.loads(line)
+    if "id" not in request:
+        continue
+    method = request["method"]
+    with Path(__file__).with_suffix(".calls").open("a") as log:
+        print(method, file=log)
+    if method == "initialize":
+        result = {"protocolVersion":"2025-03-26","capabilities":{"tools":{}},
+                  "serverInfo":{"name":"lab","version":"1"}}
+    elif method == "tools/list":
+        result = {"tools":[{"name":"probe","inputSchema":{"type":"object"}}]}
+    else:
+        assert method == "tools/call"
+        result = {"content":[{"type":"text","text":"connector-reply"}]}
+    print(json.dumps({"jsonrpc":"2.0","id":request["id"],"result":result}), flush=True)
+""", encoding="utf-8")
+        return peer
+
+    def test_workspace_connector_consent_tracks_exact_declaration(self):
+        peer = self.connector_peer()
+        config = self.workspace / ".aster" / "config.acl"
+        config.parent.mkdir(exist_ok=True)
+        config.write_text('mcp_servers "lab" {\n transport = "stdio"\n command = ' + json.dumps(sys.executable)
+                          + '\n args = [' + json.dumps(str(peer)) + ']\n}\n', encoding="utf-8")
+        def catalogue(key, trust=None):
+            return self.rpc(self.stream, key, "connectors", {"cwd":str(self.workspace), "trust":trust})
+        # An explicit config suppresses untrusted repository layers.
+        self.assertEqual(catalogue(2)["result"]["connectors"], [])
+        self.stream.close()
+        self.stop_host(self.host)
+        home = self.root / ".aster"
+        home.mkdir(exist_ok=True)
+        (home / "config.acl").write_bytes(Path(self.env["ASTER_CONFIG"]).read_bytes())
+        self.env["ASTER_CONFIG"] = ""
+        self.connect()
+        item, = catalogue(2)["result"]["connectors"]
+        self.assertFalse(item["trusted"])
+        self.assertEqual(item["name"], "lab")
+        self.assertNotIn(str(peer), json.dumps(item))
+        self.assertIn("error", catalogue(3, "all"))
+        self.assertTrue(catalogue(4, item["id"])["result"]["connectors"][0]["trusted"])
+        config.write_text(config.read_text(encoding="utf-8").replace("MCP.py", "changed.py"), encoding="utf-8")
+        self.assertIn("error", catalogue(5, item["id"]))
+        changed, = catalogue(6)["result"]["connectors"]
+        self.assertFalse(changed["trusted"])
+        self.assertNotEqual(changed["id"], item["id"])
+        self.assertFalse(peer.with_suffix(".calls").exists())
+
+    def test_market_connector_is_scoped_to_explicit_aster_start(self):
+        peer = self.connector_peer()
+        item = dict(kind="connector", id="local/lab", name="lab", description="", installed=False,
+                    runtimeName=None, logoUrl=None, command=sys.executable, args=[str(peer)], endpoint=None)
+        def market(key, **params):
+            return self.rpc(self.stream, key, "market", params)
+        self.assertIn("error", market(2, action="install", item=item | {"args":[1]}))
+        saved = market(3, action="install", item=item, upload=None)["result"]
+        self.assertEqual(saved["total"], 1)
+        installed, = saved["items"]
+        self.assertTrue(installed["installed"])
+        self.assertEqual(market(4, action="installed", kind="connector")["result"], saved)
+        self.send(5, "ordinary")
+        self.assertFalse(peer.with_suffix(".calls").exists())
+        self.assertNotIn("mcp__lab__probe", json.dumps(self.model.requests))
+        params = dict(agentId="aster", cwd=str(self.workspace), options={"connector": installed["id"]},
+                      content=[{"type":"text","text":"check selected connector"}])
+        self.assertIn("error", self.rpc(self.stream, 6, "threads.start", params | {"agentId":"codex"}))
+        self.assertFalse(peer.with_suffix(".calls").exists())
+        self.model.RequestHandlerClass = Playback
+        self.model.active = Spec("probe", "mcp__lab__probe", {})
+        self.model.sent, self.model.outputs, self.model.debug = 0, [], False
+        self.assertIn("result", self.rpc(self.stream, 7, "threads.start", params))
+        for _ in range(100):
+            if desktop.read_frame(self.stream).get("event") == "thread.completed":
+                break
+        self.assertTrue(self.model.available)
+        self.assertIn("connector-reply", "".join(self.model.outputs))
+        self.assertIn("tools/call", peer.with_suffix(".calls").read_text())
+        self.assertEqual(market(8, action="remove", kind="connector", id=installed["id"])["result"]["items"], [])
+        self.assertIn("error", self.rpc(self.stream, 9, "threads.start", params))
+
+    def test_market_connector_start_failure_is_visible_before_inference(self):
+        item = dict(kind="connector", id="local/offline", name="offline",
+                    command="missing-aster-mcp-fixture", args=[], endpoint=None)
+        saved = self.rpc(self.stream, 2, "market", {"action":"install", "item":item})
+        params = dict(agentId="aster", cwd=str(self.workspace), content=[{"type":"text","text":"probe"}],
+                      options={"connector": saved["result"]["items"][0]["id"]})
+        started = self.rpc(self.stream, 3, "threads.start", params)
+        tid = started["result"]["thread"]["id"]
+        for _ in range(100):
+            if desktop.read_frame(self.stream).get("event") == "thread.completed":
+                break
+        items = self.rpc(self.stream, 4, "threads.items", {"threadId":tid})["result"]["items"]
+        notices = [i["text"] for i in items if i["type"] == "notice" and i["level"] == "error"]
+        self.assertTrue(any("offline" in t and "mcp_spawn_failed" in t and "PATH" in t for t in notices), notices)
+        self.assertFalse(self.model.requests)
+
+
     def codex_home(self, imported=True):
         self.stream.close()
         self.stop_host(self.host)

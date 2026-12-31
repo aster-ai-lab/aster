@@ -54,6 +54,7 @@ struct Session {
     documents: bool = false,
     denies: u8[..4096] = "",
     allows: u8[..4096] = "",
+    session_rules: u8[..16384] = "",
     replies: channel::ByteChannel = channel::ByteChannel { id: 0 },
     controls: channel::ByteChannel = channel::ByteChannel { id: 0 },
     active: bool = false,

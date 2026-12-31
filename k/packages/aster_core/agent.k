@@ -361,7 +361,7 @@ fn execute_one(run: const Run&, call: const model::Call&, raw: const u8[:], tota
         let size = images::registered(log.pasted, run.workspace, run.directory, value::text(args, "file_path"), file);
         if size > 0 {
             if tools::read_blocked(run, file) { refused = 1; result.append("Tool denied by the active policy"); return false; }
-            if !tools::authorize(run, call, raw, args, result, timeout_meta, declined, totals.grants) { return false; }
+            if !tools::authorize(run, call, raw, args, result, timeout_meta, declined, totals) { return false; }
             executing(run, call);
             return images::read_registered(file, size, photos, result, details);
         }
@@ -382,7 +382,7 @@ fn execute_one(run: const Run&, call: const model::Call&, raw: const u8[:], tota
         }
         // Load a single revision and keep it through authorization. An
         // approval cannot be redirected to a replacement file on disk.
-        if !tools::authorize(run, call, raw, args, result, timeout_meta, declined, totals.grants) { return false; }
+        if !tools::authorize(run, call, raw, args, result, timeout_meta, declined, totals) { return false; }
         executing(run, call);
         let handled, success = routed_tool(run, call.name, raw, result, exit_status);
         if handled { return success; }
@@ -395,7 +395,7 @@ fn execute_one(run: const Run&, call: const model::Call&, raw: const u8[:], tota
         return issue.len == 0 && delegate(run, request, totals, result, source, call.id, true, doc.rules);
     }
     let monitor = call.name[..] == "background" && value::text(args, "action") != "start" && !tools::denied(run, call.name, args) && run.mode != 1;
-    if !monitor && !tools::authorize(run, call, raw, args, result, timeout_meta, declined, totals.grants, shell_review, inline_code) { return false; }
+    if !monitor && !tools::authorize(run, call, raw, args, result, timeout_meta, declined, totals, shell_review, inline_code) { return false; }
     executing(run, call);
     let handled, success = routed_tool(run, call.name, raw, result, exit_status);
     if handled { return success; }

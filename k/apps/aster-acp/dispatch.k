@@ -215,6 +215,7 @@ fn launch_job(server: Server&, cat: const config::Catalog&, index: i64, id: cons
         governance: copy(server.governance), profiles: profiles[..],
     };
     run.mcp_summary.append(mcp_summary_for(server, s));
+    run.session_rules.append(s.session_rules);
     let title = if !resume && !server.unattended && compact == 0 && (explicit_title || s.last_request.len > 0) {
         start_title(server, run, text, explicit_title)
     } else { sync::cancel_token_none() };
@@ -274,6 +275,7 @@ fn session_method(server: Server&, cat: const config::Catalog&, index: i64, id: 
         s.mode = mode;
         if mode == 1 {
             s.grants = 0;
+            s.session_rules.clear();
             s.discard_grants = s.active;
         }
         notify_for(s.connection, "_aster/session/tooling/update", commands::tooling(s.id, s.mode, "", offers(server, s), s.host));
@@ -725,7 +727,15 @@ fn worker_event(server: Server&, cat: const config::Catalog&, event: const agent
         s.last_request.clear();
         s.last_answer.clear();
     }
-    if !s.discard_grants { s.grants = s.grants | event.usage.grants; }
+    if !s.discard_grants {
+        s.grants = s.grants | event.usage.grants;
+        for rule in split(event.usage.new_session_rules, '\n') {
+            if rule.len == 0 || s.session_rules.len + rule.len + 1 > s.session_rules.cap { continue; }
+            if tools::has_rule_line(s.session_rules, rule) { continue; }
+            s.session_rules.append(rule);
+            s.session_rules.push('\n');
+        }
+    }
     var expired = false;
     if server.unattended {
         sync::cancel_token_mark_done(s.done);

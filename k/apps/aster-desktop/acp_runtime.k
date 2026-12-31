@@ -31,6 +31,7 @@ struct Launch {
     model: u8[],
     mode: u8[],
     prompt: u8[],
+    servers: u8[] = "",
     resume_interrupted: bool = false,
     product: u8[],
     cmd_ch: channel::ByteChannel,
@@ -285,6 +286,12 @@ fn wait_reply_id(slot: i64, peer: rpc::Peer&, expected_id: i64, response: u8[>..
             if err_node {
                 let msg = value::text(err_node, "message");
                 if msg.len > 0 { response.append(msg); }
+                let detail = json::member(err_node, "data");
+                let stage = value::text(detail, "stage");
+                let code = value::text(detail, "reason_code");
+                if stage.len > 0 && code.len > 0 {
+                    format(response, " (", value::text(detail, "server"), ", ", stage, ", ", code, "). Check the executable, dependency PATH and permissions, then retry.");
+                }
                 return false;
             }
             let result = json::member(packet, "result");
@@ -753,7 +760,7 @@ fn build_session_meta(load: bool, model: const u8[:], mode: const u8[:], new_sid
 
 fn drive_initialized_peer(peer: rpc::Peer&, slot: i64, cwd: const u8[:], initial_session_id: const u8[:],
                           new_session: bool, model: const u8[:], mode: const u8[:], prompt: const u8[:],
-                          resume_interrupted: bool, cmd_ch: channel::ByteChannel, ready_ch: channel::ByteChannel) {
+                          resume_interrupted: bool, cmd_ch: channel::ByteChannel, ready_ch: channel::ByteChannel, servers: const u8[:] = "") {
     var auto_approve = mode != "ask" && mode != "default";
     var session_id = str(initial_session_id);
     var req_id: i64 = 2;
@@ -762,7 +769,7 @@ fn drive_initialized_peer(peer: rpc::Peer&, slot: i64, cwd: const u8[:], initial
     let new_meta = build_session_meta(false, model, mode, if new_session { initial_session_id } else { "" });
     if new_session {
         let create = str("{\"jsonrpc\":\"2.0\",\"id\":", req_id, ",\"method\":\"session/new\",\"params\":{\"cwd\":",
-            value::quoted(cwd)[..], ",\"mcpServers\":[],\"_meta\":", new_meta[..], "}}");
+            value::quoted(cwd)[..], ",\"mcpServers\":", if servers.len > 0 { servers } else { "[]" }, ",\"_meta\":", new_meta[..], "}}");
         let cid = req_id; req_id++;
         if !send_acp(slot, peer, create[..]) {
             if ready_ch.id != 0 { channel::try_send(ready_ch, "ERR:new"); }
@@ -771,7 +778,7 @@ fn drive_initialized_peer(peer: rpc::Peer&, slot: i64, cwd: const u8[:], initial
             return;
         }
         // Pipeline session/prompt right behind session/new on FIFO stdin when UUID is pre-assigned.
-        if initial_session_id.len > 0 && prompt.len > 0 && !resume_interrupted {
+        if servers.len == 0 && initial_session_id.len > 0 && prompt.len > 0 && !resume_interrupted {
             pipelined_prompt_id = req_id; req_id++;
             let pmsg = str("{\"jsonrpc\":\"2.0\",\"id\":", pipelined_prompt_id,
                 ",\"method\":\"session/prompt\",\"params\":{\"sessionId\":", value::quoted(initial_session_id)[..],
@@ -959,5 +966,5 @@ thread_fn session_worker(launch: Launch) {
     }
     drive_initialized_peer(peer, launch.slot, launch.cwd[..], launch.session_id[..], launch.new_session,
         launch.model[..], if launch.mode.len > 0 { launch.mode[..] } else { "yolo" },
-        launch.prompt[..], launch.resume_interrupted, launch.cmd_ch, launch.ready_ch);
+        launch.prompt[..], launch.resume_interrupted, launch.cmd_ch, launch.ready_ch, launch.servers[..]);
 }

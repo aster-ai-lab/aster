@@ -110,7 +110,7 @@ fn run_batch(run: const Run&, batch: const model::Call&, raw: const u8[:], total
         result.append("Tool denied by the active policy");
         return false;
     }
-    if !read_only && !tools::authorize(run, batch, raw, args, result, timeout_meta, declined, totals.grants) { return false; }
+    if !read_only && !tools::authorize(run, batch, raw, args, result, timeout_meta, declined, totals) { return false; }
     executing(run, batch);
     var status = -1;
     let handled, success = routed_tool(run, batch.name, raw, result, status);

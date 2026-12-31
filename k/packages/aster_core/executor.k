@@ -127,7 +127,13 @@ fn shell_review_denial(name: const u8[:], result: u8[>..]&) {
         "Unattended mode cannot approve this request. Use a bounded command or an interactive session.");
 }
 
-fn authorize(run: const agent::Run&, call: const model::Call&, raw: const u8[:], args: json::Node?, result: u8[>..]&, timeout_meta: u8[>..]&, declined: bool&, grants: i64&, expansion_review: bool = false, inline_code: bool = false) -> bool {
+fn has_rule_line(rules: const u8[:], target: const u8[:]) -> bool {
+    if target.len == 0 { return false; }
+    for line in split(rules, '\n') { if line == target { return true; } }
+    return false;
+}
+
+fn authorize(run: const agent::Run&, call: const model::Call&, raw: const u8[:], args: json::Node?, result: u8[>..]&, timeout_meta: u8[>..]&, declined: bool&, totals: agent::Usage&, expansion_review: bool = false, inline_code: bool = false) -> bool {
     let shell_review = expansion_review || inline_code;
     let name = call.name[..];
     if name == "computer_use" && (!run.host.computer || run.unattended || run.model.text_only) {
@@ -148,11 +154,17 @@ fn authorize(run: const agent::Run&, call: const model::Call&, raw: const u8[:],
     let network = execution == "request_network_grant";
     let escalate = execution == "require_escalated";
     let rule = if name == "bash" && !shell_review { approvals::eligible(raw) } else { str("") };
-    let bit = if name == "write" { 1 } else if name == "edit" { 2 } else if name == "office_file" { 4 } else { 0 };
+    // Session rules cover write/edit/office_file and MCP tools uniformly without
+    // a special bitmask; bash prefix rules remain host-persisted ACL entries.
+    let session_rule = (name == "write" || name == "edit" || name == "office_file" || starts_with(name, "mcp__")) &&
+        !network && !escalate && !shell_review;
+    let session_granted = session_rule &&
+        (permissions::matches(run.session_rules, name, false, run.workspace, args) ||
+         permissions::matches(totals.new_session_rules, name, false, run.workspace, args));
     let host_grant = policy::host_grant(run.direct, run.host_approval.len > 0,
         run.host_approval[..] == call.id[..], network, escalate);
     let grant = host_grant || (name == "computer_use" && run.host.local_approval) ||
-        ((run.session_grants | grants) & bit) != 0 || permissions::matches(run.allows, name, false, run.workspace, args) ||
+        session_granted || permissions::matches(run.allows, name, false, run.workspace, args) ||
         (rule.len > 0 && approvals::check(run.workspace, rule, false));
     let installed = plugin::tool(run.surfaces, name) >= 0;
     if packages::task_name(name) && !installed {
@@ -210,9 +222,8 @@ fn authorize(run: const agent::Run&, call: const model::Call&, raw: const u8[:],
     if rule.len > 0 {
         let label = str("Always allow `", rule[..], "` on this host for this workspace");
         format(params, "{\"optionId\":\"allow-always\",\"kind\":\"allow_always\",\"name\":", value::quoted(label)[..], "},");
-    }
-    if bit > 0 {
-        format(params, "{\"optionId\":\"allow-always\",\"kind\":\"allow_always\",\"name\":\"Yes, and always allow \x60", name, "\x60 in this session\"},");
+    } else if session_rule {
+        format(params, "{\"optionId\":\"allow-always\",\"kind\":\"allow_always\",\"name\":\"Yes, and always allow ", name, " in this session\"},");
     }
     params.append("""{"optionId":"reject-once","kind":"reject_once","name":"No"}""");
     params.append("],\"_meta\":{");
@@ -237,8 +248,9 @@ fn authorize(run: const agent::Run&, call: const model::Call&, raw: const u8[:],
     let root, err = json::parse(answer, nodes, decoded);
     let outcome = json::member(root, "outcome");
     let selected = value::text(outcome, "outcome") == "selected";
-    let persist = policy::remember(received && err.len == 0, rule.len > 0, selected && value::text(outcome, "optionId") == "allow-always", denied(run, name, args), run.mode == 1, sync::cancel_token_is_canceled(run.cancel));
-    let local = policy::remember(received && err.len == 0, bit > 0, selected && value::text(outcome, "optionId") == "allow-always", denied(run, name, args), run.mode == 1, sync::cancel_token_is_canceled(run.cancel));
+    let always = selected && value::text(outcome, "optionId") == "allow-always";
+    let persist = policy::remember(received && err.len == 0, rule.len > 0, always, denied(run, name, args), run.mode == 1, sync::cancel_token_is_canceled(run.cancel));
+    let local = policy::remember(received && err.len == 0, session_rule, always, denied(run, name, args), run.mode == 1, sync::cancel_token_is_canceled(run.cancel));
     let allow = local || persist || (selected && value::text(outcome, "optionId") == "allow-once");
     if selected && value::text(outcome, "optionId") == "reject-circuit" {
         result.append("Approval paused after three consecutive timeouts. Send a new prompt to resume approvals.");
@@ -254,7 +266,11 @@ fn authorize(run: const agent::Run&, call: const model::Call&, raw: const u8[:],
         result.append("User declined the tool call");
         return false;
     }
-    if local { grants = grants | bit; }
+    if local && totals.new_session_rules.len + name.len + 1 <= totals.new_session_rules.cap &&
+       !has_rule_line(run.session_rules, name) && !has_rule_line(totals.new_session_rules, name) {
+        totals.new_session_rules.append(name);
+        totals.new_session_rules.push('\n');
+    }
     if persist && !approvals::check(run.workspace, rule, true) {
         result.append("The reusable approval could not be saved securely.");
         return false;
