@@ -28,6 +28,8 @@ struct Stamp {
 }
 
 root struct Snapshot {
+    entry_limit: i64 = config::DEFAULT_OBSERVATION_ENTRIES,
+    limit_reason: u8[..96] = "",
     root: u8[..4096] = "",
     cancel: sync::CancelToken = sync::CancelToken { .. },
     paths: u8[>..] = [],
@@ -44,6 +46,15 @@ fn stopped(token: sync::CancelToken) -> bool {
     return sync::cancel_token_valid(token) && sync::cancel_token_is_canceled(token);
 }
 
+fn exceeded(snapshot: Snapshot&, kind: const u8[:], limit: i64) {
+    snapshot.partial = true;
+    if snapshot.limit_reason.len == 0 { format(snapshot.limit_reason, "workspace ", kind, " limit exceeded (", limit, ")"); }
+}
+
+fn path_budget(snapshot: const Snapshot&) -> i64 {
+    return 8388608 * snapshot.entry_limit / config::DEFAULT_OBSERVATION_ENTRIES;
+}
+
 fn scan(snapshot: Snapshot&, root: const u8[:], relative: const u8[:]) {
     if stopped(snapshot.cancel) { snapshot.partial = true; return; }
     let dir = config::join_path(root, relative);
@@ -53,9 +64,11 @@ fn scan(snapshot: Snapshot&, root: const u8[:], relative: const u8[:]) {
     for entry in list {
         if stopped(snapshot.cancel) { snapshot.partial = true; return; }
         if entry.name[..] == ".git" || entry.name[..] == ".aster" { continue; }
-        if snapshot.items.len >= 50000 || snapshot.paths.len > 8388608 { snapshot.partial = true; return; }
+        if snapshot.items.len >= snapshot.entry_limit { exceeded(snapshot, "entry", snapshot.entry_limit); return; }
         let name = if relative.len > 0 { str(relative, "/", entry.name[..]) } else { str(entry.name[..]) };
-        if name.len > 3800 || !unicode::valid_utf8(name) { snapshot.partial = true; continue; }
+        if name.len > 3800 { exceeded(snapshot, "single path bytes", 3800); continue; }
+        if snapshot.paths.len + name.len > path_budget(snapshot) { exceeded(snapshot, "path bytes", path_budget(snapshot)); return; }
+        if !unicode::valid_utf8(name) { snapshot.partial = true; continue; }
         let path = config::join_path(root, name);
         let info, ok = os::lstat(path);
         if !ok || info.kind != entry.kind { snapshot.partial = true; continue; }
@@ -188,7 +201,7 @@ fn capture(snapshot: Snapshot&, root: const u8[:], cancel: sync::CancelToken = s
     snapshot.cancel = cancel;
     scan(snapshot, root, "");
     var pos = 0;
-    while pos < snapshot.items.len && snapshot.items.len < 50000 && snapshot.paths.len <= 8388608 {
+    while pos < snapshot.items.len && snapshot.limit_reason.len == 0 {
         let item = snapshot.items[pos];
         if item.kind == 2 {
             let dir = str(stamp_name(snapshot, item));
@@ -211,14 +224,19 @@ fn finish_capture(snapshot: Snapshot&, defer_content: bool) {
             if stopped(snapshot.cancel) { snapshot.partial = true; break; }
             if item.kind != 1 { continue; }
             if item.versioned { snapshot.items[i].deferred = true; }
-            else if item.size > remaining { snapshot.partial = true; }
+            else if item.size > remaining { exceeded(snapshot, "content bytes", 134217728); }
             else {
                 remaining -= item.size;
                 fill(snapshot, root, i, i + 1);
             }
         }
-    } else if snapshot.bytes > 134217728 { snapshot.partial = true; }
-    else { hashes(snapshot, root); }
+    } else if snapshot.bytes > 134217728 { exceeded(snapshot, "content bytes", 134217728); }
+    else {
+        for item in snapshot.items {
+            if item.kind == 1 && item.size > 33554432 { exceeded(snapshot, "file bytes", 33554432); break; }
+        }
+        hashes(snapshot, root);
+    }
     sort(snapshot.items[..]) { a, b => compare(a.key[..], b.key[..]) < 0 }
 }
 
@@ -255,6 +273,8 @@ fn delta(before: const Snapshot&, after: const Snapshot&, changed: bool&) -> u8[
     var count = 0;
     var remaining = 1073741824;
     var partial = before.partial || after.partial;
+    var reason: u8[..96] = "";
+    reason.append(if before.limit_reason.len > 0 { before.limit_reason[..] } else { after.limit_reason[..] });
     var out = str("{\"changes\":[");
     while i < before.items.len || j < after.items.len {
         let compare_keys = if i >= before.items.len { 1 } else if j >= after.items.len { -1 }
@@ -274,7 +294,15 @@ fn delta(before: const Snapshot&, after: const Snapshot&, changed: bool&) -> u8[
         changed = true;
         let path = if left.kind == 0 { stamp_name(after, right) } else { stamp_name(before, left) };
         if right.deferred {
-            if right.size > remaining || stopped(after.cancel) || !fingerprint(after.root, path, right) {
+            if right.size > remaining || right.size > 33554432 {
+                if reason.len == 0 {
+                    reason.append(if right.size > 33554432 { "workspace file bytes limit exceeded (33554432)" }
+                        else { "workspace changed content bytes limit exceeded (1073741824)" });
+                }
+                partial = true;
+                continue;
+            }
+            if stopped(after.cancel) || !fingerprint(after.root, path, right) {
                 partial = true;
                 continue;
             }
@@ -291,7 +319,8 @@ fn delta(before: const Snapshot&, after: const Snapshot&, changed: bool&) -> u8[
     }
     if partial {
         changed = true;
-        out.append("],\"completeness\":\"incomplete\",\"reason\":\"workspace observation is partial\"}");
+        if reason.len == 0 { reason.append("workspace observation is partial"); }
+        format(out, "],\"completeness\":\"incomplete\",\"reason\":", value::quoted(reason)[..], "}");
     } else { out.append("],\"completeness\":\"complete\"}"); }
     return out;
 }

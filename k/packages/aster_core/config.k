@@ -16,6 +16,7 @@ import .connection;
 import .store;
 import text.unicode;
 
+const DEFAULT_OBSERVATION_ENTRIES = 50000;
 const TEMPLATE = """
 # 设置 api_key 或 env("KEY_NAME") 后使用。
 default_model = "deepseek/deepseek-flash"
@@ -167,6 +168,7 @@ root struct Catalog {
     semantic: bool = false,
     desktop: bool = false,
     max_tool_rounds: i64 = 0,
+    observation_entries: i64 = DEFAULT_OBSERVATION_ENTRIES,
     current: i64 = -1,
 }
 
@@ -455,6 +457,11 @@ fn parse(source: const u8[:], cat: Catalog&, trusted: bool) -> bool {
             if !acl::scalar(input, false, s) { return false; }
             if trusted && field.raw == "reasoning_effort" {
                 if !set_effort(cat.effort, s) { return false; }
+            }
+            if trusted && field.raw == "workspace_observation_entries" {
+                let limit, ok = parse_int(s);
+                if !ok || limit < DEFAULT_OBSERVATION_ENTRIES || limit > 200000 { return false; }
+                cat.observation_entries = limit;
             }
             if trusted && field.raw == "max_tool_rounds" {
                 let limit, ok = parse_int(s);

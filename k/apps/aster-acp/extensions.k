@@ -197,7 +197,7 @@ fn token_usage(s: Session&, data: const u8[:], stop: const u8[:], evidence: cons
     }
 }
 
-fn recover(s: Session&, id: const u8[:], method: const u8[:], params: json::Node?) {
+fn recover(s: Session&, id: const u8[:], method: const u8[:], params: json::Node?, entries: i64) {
     let reconcile = method == "_aster/session/reconcile_effects/v1";
     let _, valid = json::as_bool(json::member(params, "recoverRun"));
     if !memory::keys_valid(params, if reconcile { " sessionId recoverRun " } else { " sessionId " }) ||
@@ -216,7 +216,7 @@ fn recover(s: Session&, id: const u8[:], method: const u8[:], params: json::Node
         send_result(id, str("{\"schema\":\"aster.acp.session-recover-run.v1\",\"sessionId\":\"", s.id[..], "\",\"recovered\":true}"));
         return;
     }
-    let response = effects::reconcile(log, s.workspace, false);
+    let response = effects::reconcile(log, s.workspace, false, entries);
     if response.len == 0 { failure(id, -32603, "fact_store_unavailable"); return; }
     send_result(id, response);
 }

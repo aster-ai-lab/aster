@@ -173,8 +173,8 @@ fn investigate(run: const Run&, token: sync::CancelToken, child: children::Track
             var exit_status = -1;
             var refused = 0;
             var ok = false;
-            var before = effects::Snapshot { .. };
-            var after = effects::Snapshot { .. };
+            var before = effects::Snapshot { entry_limit: run.observation_entries, .. };
+            var after = effects::Snapshot { entry_limit: run.observation_entries, .. };
             var committed: u8[>..] = [];
             if denied { result.append("Tool unavailable to this child agent."); }
             else if !preflight(run, governance::PRE_TOOL_USE, name, payload, token, result) { refused = 1; }
@@ -517,7 +517,6 @@ fn drive_inner(run: const Run&, log: effects::Journal&, history: u8[>..]&, total
     var shorter_reply = false;
     var retried_limit = false;
     var duplicate_tool: u8[..64] = "";
-    var incomplete_recovery_tool: u8[..64] = "";
     var screen = desktop::State { .. };
     let limit = policy::turn_limit(run.max_turns, run.unattended);
     while policy::remaining_budget(limit, totals.calls) > 0 {
@@ -686,7 +685,7 @@ fn drive_inner(run: const Run&, log: effects::Journal&, history: u8[>..]&, total
             var result: u8[>..] = [];
             var timeout_meta: u8[>..] = [];
             var declined = false;
-            var before = effects::Snapshot { .. };
+            var before = effects::Snapshot { entry_limit: run.observation_entries, .. };
             if watch { effects::capture(before, run.workspace, run.cancel); }
             var exit_status = -1;
             var refused = 0;
@@ -706,7 +705,7 @@ fn drive_inner(run: const Run&, log: effects::Journal&, history: u8[>..]&, total
             }
             totals.tools++;
             if ok { totals.successes++; } else { totals.errors++; }
-            var after = effects::Snapshot { .. };
+            var after = effects::Snapshot { entry_limit: run.observation_entries, .. };
             let first = if watch && active.len > 0 { clock_ns() } else { 0 };
             if watch {
                 let settled = tools::settled_shell(call.name, exit_status);
@@ -720,6 +719,10 @@ fn drive_inner(run: const Run&, log: effects::Journal&, history: u8[>..]&, total
                 else if ok && run.continuation && call.name[..] == "read" { verification::read_report(run, log, raw, result) }
                 else { str("") };
             if report.len > 0 && totals.checks == checked { totals.checks++; }
+            if ok && call.name[..] == "bash" && (before.limit_reason.len > 0 || after.limit_reason.len > 0) {
+                let limit_reason = if before.limit_reason.len > 0 { before.limit_reason[..] } else { after.limit_reason[..] };
+                format(result, "\n[Host observation incomplete: ", limit_reason, ". Command succeeded, effects remain unverified.]");
+            }
             let is_duplicate = refused == 3;
             let denied = declined || refused != 0 || result[..] == "Tool denied by the active policy";
             if receipt.requested && denied {
@@ -737,7 +740,6 @@ fn drive_inner(run: const Run&, log: effects::Journal&, history: u8[>..]&, total
                 // would turn a later unrelated denial into a fatal recovery
                 // error for the whole run.
                 progress.refused = false;
-                incomplete_recovery_tool.clear();
             }
             let cancelled = sync::cancel_token_is_canceled(run.cancel);
             if !effects::result(log, identity, call, ok, denied, cancelled, result, observation, exit_status, raw, photos.references, report, details, window) {
@@ -769,10 +771,7 @@ fn drive_inner(run: const Run&, log: effects::Journal&, history: u8[>..]&, total
                     error.append("run.tool_refusal_cycle: duplicate_tool_call");
                     if !run.unattended { return "duplicate_pause"; }
                 }
-                else if refused == 2 && incomplete_recovery_tool.len > 0 {
-                    format(error, "run.tool_effect_observation_incomplete: '", incomplete_recovery_tool[..],
-                        "' succeeded during recovery but its effects could not be verified; check workspace read permissions and observation limits before retrying");
-                }
+
                 else if refused == 2 { error.append(REFUSAL_CYCLE); }
                 else { error.append("run.tool_state_cycle: repeated workspace mutations returned to the same states."); }
                 return "error";

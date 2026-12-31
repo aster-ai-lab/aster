@@ -37,6 +37,7 @@ struct Job {
 }
 
 struct Entry {
+    observation_entries: i64,
     owner: i64,
     workspace: u8[..4096],
     command: u8[],
@@ -134,7 +135,7 @@ fn observe_exit(before: const effects::Snapshot&, workspace: const u8[:], code: 
             if sync::cancel_token_is_canceled(token) { break; }
         }
         attempts++;
-        var after = effects::Snapshot { .. };
+        var after = effects::Snapshot { entry_limit: before.entry_limit, .. };
         first = clock_ns();
         effects::capture(after, workspace, token);
         var changed = false;
@@ -188,7 +189,7 @@ fn observe_settled(before: const effects::Snapshot&, entry: const Entry&, status
 thread_fn monitor(entry: Entry, job: Job) {
     var parent = entry.parent;
     defer sync::cancel_token_release(parent);
-    var before = effects::Snapshot { .. };
+    var before = effects::Snapshot { entry_limit: entry.observation_entries, .. };
     effects::capture(before, entry.workspace, entry.parent);
     var count = 0;
     var settled = false;
@@ -333,7 +334,7 @@ fn handle(active: Job[>..]&, log: effects::Journal&, run: const agent::Run&, arg
         var job = Job { timeout: duration, stop: sync::cancel_token_new(), out: channel::open_bytes(64, 2097152), extend: channel::open<i64>(8), .. };
         job.uid.append(uid[..]);
         job.name.append(name);
-        let entry = Entry { owner: run.owner, workspace: run.workspace, command: command, parent: sync::cancel_token_clone(run.cancel), started: time_ns() / 1000000 };
+        let entry = Entry { observation_entries: run.observation_entries, owner: run.owner, workspace: run.workspace, command: command, parent: sync::cancel_token_clone(run.cancel), started: time_ns() / 1000000 };
         let started = str("{\"sessionUpdate\":\"subagent_spawned\",\"subagent_id\":\"", job.uid[..],
             "\",\"parent_session_id\":\"", run.session[..], "\",\"child_session_id\":\"", job.uid[..],
             "\",\"subagent_type\":\"local_bash\",\"description\":", value::quoted(name)[..],

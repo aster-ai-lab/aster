@@ -71,7 +71,7 @@ fn start_child(server: Server&, cat: const config::Catalog&, event: const agent:
         root: s.state, directory: s.directory, model: selected, provider: cat.providers[selected.provider],
         role: s.role, mode: s.mode, cancel: s.cancel, replies: channel::ByteChannel { id: 0 },
         unattended: server.unattended, english_ui: server.client.english_ui, reply_language: s.language,
-        effort: s.effort, search: if s.source_review { channel::Channel<agent::SearchJob> { id: 0 } } else { server.search },
+        observation_entries: cat.observation_entries, effort: s.effort, search: if s.source_review { channel::Channel<agent::SearchJob> { id: 0 } } else { server.search },
         denies: s.denies, allows: s.allows, profiles: workers::select(server.worker_definitions, event.owner)[..], .. };
     run.host.selection = s.host.selection;
     run.host.disable_web_search = s.host.disable_web_search;

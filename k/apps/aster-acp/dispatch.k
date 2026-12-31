@@ -193,6 +193,7 @@ fn launch_job(server: Server&, cat: const config::Catalog&, index: i64, id: cons
         sessions_dir: cat.sessions_dir, started_ms: s.start_ms, unattended: server.unattended,
         terminal: s.last_request.len > 0, english_ui: server.client.english_ui, reply_language: s.language,
         max_turns: server.max_turns,
+        observation_entries: cat.observation_entries,
         max_tool_rounds: if server.unattended { 0 } else { cat.max_tool_rounds },
         continuation: server.unattended && server.continuation, engineering: s.engineering, session_grants: s.grants,
         effort: s.effort,
@@ -560,7 +561,7 @@ fn dispatch_with(server: Server&, cat: const config::Catalog&, line: const u8[:]
     }
     if method == "_aster/session/reconcile_effects/v1" || method == "_aster/session/recover_run/v1" {
         if index < 0 { invalid(id, "Unknown session"); return; }
-        recover(server.sessions[index], id, method, params);
+        recover(server.sessions[index], id, method, params, cat.observation_entries);
         return;
     }
     if method == "_aster/models/list" {

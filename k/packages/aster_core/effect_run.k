@@ -5,6 +5,7 @@ import os;
 import json;
 import crypto;
 import .store;
+import .config;
 import .value;
 import .stream;
 import .turn;
@@ -216,12 +217,12 @@ fn complete(log: Journal&, stop: const u8[:] = "") -> bool {
     return append(log, "turn.complete", str("turn-complete:", log.seq, ":", digest[..]), "", data);
 }
 
-fn reconcile(log: Journal&, workspace: const u8[:], recovered: bool) -> u8[>..] {
+fn reconcile(log: Journal&, workspace: const u8[:], recovered: bool, entries: i64 = config::DEFAULT_OBSERVATION_ENTRIES) -> u8[>..] {
     let keys = unresolved(log);
     let clear = keys[..] == "[]";
     var hash = str("null");
     if !clear {
-        var snapshot = Snapshot { .. };
+        var snapshot = Snapshot { entry_limit: entries, .. };
         capture(snapshot, workspace, sync::CancelToken { .. }, true);
         if snapshot.partial {
             for item in log.pending {

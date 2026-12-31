@@ -60,6 +60,7 @@ root struct Agent {
     suites: contract::Suite[>..] = [],
     connectors: connector::Declaration[>..] = [],
     max_tool_rounds: i64 = 0,
+    observation_entries: i64 = config::DEFAULT_OBSERVATION_ENTRIES,
     semantic: bool = false,
     search: channel::Channel<agent::SearchJob> = channel::Channel<agent::SearchJob> { id: 0 },
     index_thread: i64 = -1,
@@ -110,6 +111,7 @@ fn create(app: Agent&, workspace: const u8[:], config_file: const u8[:] = "", mo
     for item in cat.suites { app.suites.push(copy(item)); }
     for peer in cat.connectors { app.connectors.push(copy(peer)); }
     app.max_tool_rounds = cat.max_tool_rounds;
+    app.observation_entries = cat.observation_entries;
     app.semantic = cat.semantic;
     app.workspace.append(dir);
     qlimit<agent::Event>(128);
@@ -382,7 +384,7 @@ fn make_run(app: const Agent&, id: i64, text: const u8[:]) -> agent::Run {
         root: "", directory: s.directory, model: app.model, provider: app.provider, role: "", mode: s.mode,
         cancel: s.cancel, replies: s.replies, controls: s.controls,
         prior_tokens: s.totals.input + s.totals.output, sessions_dir: app.sessions_dir,
-        started_ms: time_ns() / 1000000, max_tool_rounds: app.max_tool_rounds,
+        started_ms: time_ns() / 1000000, max_tool_rounds: app.max_tool_rounds, observation_entries: app.observation_entries,
         engineering: 4, session_grants: s.grants, search: app.search, host: s.host,
         remote: hostext::surfaces(registry)[..], runtime_tasks: registry.tasks[..], suites: app.suites[..], connectors: registry.peers[..],
         skill_dirs: app.skills[..], local_skills: app.local_skills[..], inline_skills: registry.documents[..],
@@ -543,7 +545,7 @@ fn child_start(app: Agent&, event: const agent::Event&, spawn: u8[>..]&) -> bool
     if !s.active { agent::settle(event.mailbox, false, "Task cancelled before launch."); return false; }
     var run = agent::Run { owner: event.owner, session: s.session, workspace: app.workspace, client_workspace: app.workspace,
         root: "", directory: s.directory, model: app.model, provider: app.provider, role: "", mode: s.mode,
-        cancel: s.cancel, replies: channel::ByteChannel { id: 0 }, search: app.search, host: s.host,
+        cancel: s.cancel, replies: channel::ByteChannel { id: 0 }, observation_entries: app.observation_entries, search: app.search, host: s.host,
         governance: governance::select(app.hooks, event.owner, s.budget),
         profiles: workers::select(app.workers, event.owner)[..], pool: app.pool, .. };
     run.root.append(config::join_path(app.workspace, ".aster"));

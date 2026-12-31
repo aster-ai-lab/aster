@@ -162,6 +162,7 @@ struct Run {
     english_ui: bool = false,
     reply_language: u8[..32] = "",
     max_tool_rounds: i64 = 0,
+    observation_entries: i64 = config::DEFAULT_OBSERVATION_ENTRIES,
     max_turns: i64 = 0,
     continuation: bool = false,
     deferred_goal: bool = false,
