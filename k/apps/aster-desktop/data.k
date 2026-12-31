@@ -611,7 +611,7 @@ struct CatalogIssue {
     message: u8[>..] = [],
 }
 
-fn agent_options(cwd: const u8[:], state: const u8[:], product: const u8[:], out: u8[>..]&, active_mode: const u8[:] = "yolo") -> CatalogIssue {
+fn agent_options(cwd: const u8[:], state: const u8[:], product: const u8[:], out: u8[>..]&, active_mode: const u8[:] = "yolo", active_model: const u8[:] = "") -> CatalogIssue {
     var cat = config::Catalog { desktop: true, .. };
     let pref = desktopharness::settings(state, "aster");
     cat.imports = pref.imports;
@@ -668,7 +668,9 @@ fn agent_options(cwd: const u8[:], state: const u8[:], product: const u8[:], out
     }
 
     var current_model: u8[>..] = [];
-    if cat.current >= 0 && cat.current < cat.models.len {
+    if active_model.len > 0 {
+        current_model.append(active_model);
+    } else if cat.current >= 0 && cat.current < cat.models.len {
         current_model.append(config::model_id(cat, cat.current)[..]);
     }
     let mode_val = if active_mode.len > 0 { active_mode } else { "yolo" };
@@ -1106,6 +1108,21 @@ fn admitted_workspace_root(cwd_raw: const u8[:], workspace: const u8[:], state: 
     return false;
 }
 
+fn language_for(lower: const u8[:]) -> const u8[:] {
+    if ends_with(lower, ".md") || ends_with(lower, ".markdown") { return "markdown"; }
+    if ends_with(lower, ".ts") || ends_with(lower, ".tsx") { return "typescript"; }
+    if ends_with(lower, ".js") || ends_with(lower, ".jsx") || ends_with(lower, ".mjs") { return "javascript"; }
+    if ends_with(lower, ".py") { return "python"; }
+    if ends_with(lower, ".rs") || ends_with(lower, ".k") { return "rust"; }
+    if ends_with(lower, ".json") { return "json"; }
+    if ends_with(lower, ".css") { return "css"; }
+    if ends_with(lower, ".html") || ends_with(lower, ".htm") { return "html"; }
+    if ends_with(lower, ".sh") || ends_with(lower, ".zsh") || ends_with(lower, ".bash") { return "bash"; }
+    if ends_with(lower, ".yaml") || ends_with(lower, ".yml") { return "yaml"; }
+    if ends_with(lower, ".toml") { return "toml"; }
+    return "";
+}
+
 fn workspace_file(requested: const u8[:], cwd_raw: const u8[:], workspace: const u8[:], out: u8[>..]&, state: const u8[:] = "") -> bool {
     if requested.len == 0 || requested.len > 4096 || contains(requested, 0) { return false; }
     var root: u8[>..] = [];
@@ -1134,9 +1151,11 @@ fn workspace_file(requested: const u8[:], cwd_raw: const u8[:], workspace: const
     if sz > 262144 { return false; }
     var text: u8[>..] = [];
     if !store::read_bounded(resolved, 262144, text) || !unicode::valid_utf8(text) { return false; }
+    let lang = language_for(lower[..]);
+    let lang_json = if lang.len > 0 { value::quoted(lang) } else { str("null") };
     out.append(str("{\"path\":", value::quoted(requested)[..], ",\"resolvedPath\":", value::quoted(resolved)[..],
         ",\"sizeBytes\":", sz, ",\"content\":{\"kind\":\"text\",\"text\":",
-        value::quoted(text)[..], ",\"language\":null,\"truncated\":false}}"));
+        value::quoted(text)[..], ",\"language\":", lang_json[..], ",\"truncated\":false}}"));
     return true;
 }
 
@@ -1261,18 +1280,27 @@ fn fs_find(cwd_raw: const u8[:], query: const u8[:], workspace: const u8[:], out
     return true;
 }
 
+fn normalize_git_status(code: const u8[:]) -> const u8[:] {
+    if code == "??" { return "untracked"; }
+    if contains(code, 'R') || contains(code, 'C') { return "renamed"; }
+    if contains(code, 'D') { return "deleted"; }
+    if contains(code, 'A') { return "added"; }
+    return "modified";
+}
+
 fn git_status(cwd_raw: const u8[:], workspace: const u8[:], out: u8[>..]&) {
     let base = if cwd_raw.len > 0 { cwd_raw } else { workspace };
     var stdout: u8[>..] = [];
     var stderr: u8[>..] = [];
     let code = process::run("git\0--no-pager\0-c\0core.hooksPath=/dev/null\0-c\0core.fsmonitor=false\0-c\0protocol.allow=never\0-c\0submodule.recurse=false\0status\0--porcelain=v1\0-b\0\0", base, " ", 5000, 262144, sync::cancel_token_none(), stdout, stderr);
     if code != 0 {
-        out.append("{\"isRepo\":false,\"branch\":null,\"entries\":[]}");
+        out.append("{\"isRepo\":false,\"root\":null,\"branch\":null,\"dirty\":false,\"files\":[]}");
         return;
     }
     var branch: u8[>..] = [];
-    out.append("{\"isRepo\":true,\"entries\":[");
+    var files_json: u8[>..] = [];
     var first = true;
+    var dirty = false;
     for line in split(stdout, '\n') {
         if line.len < 3 { continue; }
         if starts_with(line, "## ") {
@@ -1283,26 +1311,41 @@ fn git_status(cwd_raw: const u8[:], workspace: const u8[:], out: u8[>..]&) {
             branch.clear(); branch.append(head);
             continue;
         }
-        let status = trim(line[..2]);
+        let raw_code = trim(line[..2]);
         let file = trim(line[3..]);
         if file.len == 0 { continue; }
-        if !first { out.push(','); }
+        dirty = true;
+        if !first { files_json.push(','); }
         first = false;
-        format(out, "{\"path\":", value::quoted(file)[..], ",\"status\":", value::quoted(status)[..], "}");
+        let norm = normalize_git_status(raw_code);
+        format(files_json, "{\"path\":", value::quoted(file)[..], ",\"status\":", value::quoted(norm)[..], ",\"additions\":null,\"deletions\":null}");
     }
-    out.append("],\"branch\":");
+    var root_canon: u8[>..] = [];
+    let root_val = if realpath(base, root_canon) { root_canon[..] } else { base };
+    out.append("{\"isRepo\":true,\"root\":");
+    out.append(value::quoted(root_val)[..]);
+    out.append(",\"branch\":");
     if branch.len > 0 { out.append(value::quoted(branch)[..]); } else { out.append("null"); }
-    out.push('}');
+    format(out, ",\"dirty\":", dirty, ",\"files\":[", files_json[..], "]}");
 }
 
 fn git_diff(cwd_raw: const u8[:], rel: const u8[:], workspace: const u8[:], out: u8[>..]&) {
-    if contains(rel, 0) { out.append("{\"diff\":\"\"}"); return; }
+    if contains(rel, 0) {
+        format(out, "{\"path\":", value::quoted(rel)[..], ",\"unified\":\"\",\"oldText\":null,\"newText\":null,\"binary\":false,\"truncated\":false}");
+        return;
+    }
     let base = if cwd_raw.len > 0 { cwd_raw } else { workspace };
-    var argv = str("git\0--no-pager\0-c\0core.hooksPath=/dev/null\0-c\0core.fsmonitor=false\0-c\0protocol.allow=never\0-c\0submodule.recurse=false\0diff\0--no-ext-diff\0--no-textconv\0--\0", rel, "\0\0");
+    var argv = str("git\0--no-pager\0-c\0core.hooksPath=/dev/null\0-c\0core.fsmonitor=false\0-c\0protocol.allow=never\0-c\0submodule.recurse=false\0diff\0--no-ext-diff\0--no-textconv\0HEAD\0--\0", rel, "\0\0");
     var stdout: u8[>..] = [];
     var stderr: u8[>..] = [];
     let code = process::run(argv[..], base, " ", 5000, 524288, sync::cancel_token_none(), stdout, stderr);
-    format(out, "{\"diff\":", value::quoted(if code == 0 { stdout[..] } else { "" })[..], "}");
+    if code != 0 || stdout.len == 0 {
+        stdout.clear(); stderr.clear();
+        var fallback = str("git\0--no-pager\0-c\0core.hooksPath=/dev/null\0-c\0core.fsmonitor=false\0-c\0protocol.allow=never\0-c\0submodule.recurse=false\0diff\0--no-ext-diff\0--no-textconv\0--\0", rel, "\0\0");
+        process::run(fallback[..], base, " ", 5000, 524288, sync::cancel_token_none(), stdout, stderr);
+    }
+    format(out, "{\"path\":", value::quoted(rel)[..], ",\"unified\":", value::quoted(stdout[..])[..],
+        ",\"oldText\":null,\"newText\":null,\"binary\":false,\"truncated\":false}");
 }
 
 fn git_worktrees(cwd_raw: const u8[:], workspace: const u8[:], out: u8[>..]&) {

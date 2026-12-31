@@ -99,9 +99,10 @@ fn list_spirits(state: const u8[:], out: u8[>..]&) {
             }
             var revision: u8[>..] = [];
             crypto::sha256_hex(text, revision);
+            let is_enabled = stat_kind(config::join_path(cwd, ".disabled"), false) == 0;
             if !first { out.push(','); }
             first = false;
-            format(out, "{\"enabled\":true,\"id\":", value::quoted(entry.name)[..],
+            format(out, "{\"enabled\":", is_enabled, ",\"id\":", value::quoted(entry.name)[..],
                 ",\"name\":", value::quoted(name[..])[..],
                 ",\"instructions\":", value::quoted(instructions[..])[..],
                 ",\"cwd\":", value::quoted(cwd)[..],
@@ -158,6 +159,17 @@ fn spirits(state: const u8[:], params: json::Node?, out: u8[>..]&, message: u8[>
         return true;
     }
     if action == "enable" {
+        let id = value::text(params, "id");
+        if !spirit_id_ok(id) { message.append("Invalid spirit"); return false; }
+        let cwd = config::join_path(spirits_root(state), id);
+        if stat_kind(cwd, false) == 2 {
+            let marker = config::join_path(cwd, ".disabled");
+            if value::flag(params, "enabled") {
+                if stat_kind(marker, false) != 0 { delete_file(marker); }
+            } else {
+                store::write_private(marker, "1");
+            }
+        }
         list_spirits(state, out);
         return true;
     }

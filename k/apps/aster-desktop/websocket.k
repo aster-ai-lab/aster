@@ -1534,7 +1534,8 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
         var opts_wrap: u8[>..] = [];
         if open_agent == "aster" {
             desktopdata::agent_options(base[..], state, product, opts_wrap,
-                if lidx >= 0 { hub.threads[lidx].mode[..] } else { "yolo" });
+                if lidx >= 0 { hub.threads[lidx].mode[..] } else { "yolo" },
+                if lidx >= 0 { hub.threads[lidx].model[..] } else { "" });
         } else { opts_wrap.append("{\"options\":[],\"commands\":[]}"); }
         var onodes: json::Node[>..] = [];
         var obuf: u8[>..] = [];
@@ -1898,7 +1899,8 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
         }
         var opts_wrap: u8[>..] = [];
         desktopdata::agent_options(if lidx >= 0 { hub.threads[lidx].cwd[..] } else { workspace }, state, product, opts_wrap,
-            if lidx >= 0 { hub.threads[lidx].mode[..] } else { "yolo" });
+            if lidx >= 0 { hub.threads[lidx].mode[..] } else { "yolo" },
+            if lidx >= 0 { hub.threads[lidx].model[..] } else { "" });
         send_text(sock, str("{\"id\":", id[..], ",\"result\":", opts_wrap[..], "}"));
         return;
     }
@@ -1930,19 +1932,28 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
         return;
     }
     if method == "threads.turns" {
+        let tid = value::text(params, "threadId");
+        let native = native_thread_id(tid);
+        let lidx = find_live(hub, tid);
+        let base = if lidx >= 0 { str(hub.threads[lidx].cwd[..]) } else { desktopdata::thread_workspace(state, workspace, native) };
         var turns: u8[>..] = [];
-        desktopdata::thread_turns(native_thread_id(value::text(params, "threadId")), workspace, state, turns);
+        desktopdata::thread_turns(native, base[..], state, turns);
         send_text(sock, str("{\"id\":", id[..], ",\"result\":", turns[..], "}"));
         return;
     }
     if method == "threads.find" {
+        let tid = value::text(params, "threadId");
+        let native = native_thread_id(tid);
+        let lidx = find_live(hub, tid);
+        let base = if lidx >= 0 { str(hub.threads[lidx].cwd[..]) } else { desktopdata::thread_workspace(state, workspace, native) };
         var out: u8[>..] = [];
-        desktopdata::thread_find(native_thread_id(value::text(params, "threadId")), workspace, state, value::text(params, "query"), out);
+        desktopdata::thread_find(native, base[..], state, value::text(params, "query"), out);
         send_text(sock, str("{\"id\":", id[..], ",\"result\":", out[..], "}"));
         return;
     }
     if method == "threads.raw" {
         let tid = value::text(params, "threadId");
+        let native = native_thread_id(tid);
         let lidx = find_live(hub, tid);
         if lidx >= 0 {
             var has_raw = false;
@@ -1961,8 +1972,9 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
                 return;
             }
         }
+        let base = if lidx >= 0 { str(hub.threads[lidx].cwd[..]) } else { desktopdata::thread_workspace(state, workspace, native) };
         var out: u8[>..] = [];
-        desktopdata::thread_raw(native_thread_id(tid), workspace, state, out);
+        desktopdata::thread_raw(native, base[..], state, out);
         send_text(sock, str("{\"id\":", id[..], ",\"result\":", out[..], "}"));
         return;
     }
@@ -2037,16 +2049,22 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
     }
     if method == "threads.update" {
         let tid = value::text(params, "threadId");
+        let native = native_thread_id(tid);
         let lidx = find_live(hub, tid);
+        let base = if lidx >= 0 { str(hub.threads[lidx].cwd[..]) } else { desktopdata::thread_workspace(state, workspace, native) };
         var out: u8[>..] = [];
-        if desktopdata::thread_update(native_thread_id(tid), if lidx >= 0 { hub.threads[lidx].cwd[..] } else { workspace }, state, params, out) {
+        if desktopdata::thread_update(native, base[..], state, params, out) {
             if lidx >= 0 {
                 if json::member(params, "archived") { hub.threads[lidx].archived = value::flag(params, "archived"); }
                 if json::member(params, "pinned") { hub.threads[lidx].pinned = value::flag(params, "pinned"); }
                 let nt = trim(value::text(params, "title"));
                 if nt.len > 0 { hub.threads[lidx].title.clear(); hub.threads[lidx].title.append(nt); }
+                var live_summary: u8[>..] = [];
+                format_live_summary(hub.threads[lidx], live_summary);
+                send_text(sock, str("{\"id\":", id[..], ",\"result\":", live_summary[..], "}"));
+            } else {
+                send_text(sock, str("{\"id\":", id[..], ",\"result\":", out[..], "}"));
             }
-            send_text(sock, str("{\"id\":", id[..], ",\"result\":", out[..], "}"));
         } else {
             send_text(sock, str("{\"id\":", id[..], ",\"error\":{\"code\":\"bad_request\",\"message\":\"Unable to update K session\"}}"));
         }
@@ -2058,13 +2076,15 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
     }
     if method == "threads.delete" {
         let tid = value::text(params, "threadId");
+        let native = native_thread_id(tid);
         let lidx = find_live(hub, tid);
+        let base = if lidx >= 0 { str(hub.threads[lidx].cwd[..]) } else { desktopdata::thread_workspace(state, workspace, native) };
         if lidx >= 0 {
             if hub.threads[lidx].acp_alive { channel::try_send(hub.threads[lidx].cmd_ch, "{\"op\":\"detach\"}"); }
             hub.threads[lidx].active = false;
             clear_thread_items(hub, lidx);
         }
-        if !desktopdata::thread_delete(native_thread_id(tid), workspace, state) {
+        if !desktopdata::thread_delete(native, base[..], state) {
             send_text(sock, str("{\"id\":", id[..], ",\"error\":{\"code\":\"internal\",\"message\":\"Unable to delete K session\"}}"));
             return;
         }
@@ -2542,6 +2562,10 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
             return;
         }
         let action = value::text(params, "action");
+        if method == "market" && action == "installed" && value::text(params, "kind") == "skill" {
+            send_text(sock, str("{\"id\":", id[..], ",\"result\":{\"items\":[],\"total\":0}}"));
+            return;
+        }
         if method == "market" && (action == "browse" || action == "detail") {
             if value::text(params, "kind") != "connector" { reply_unsupported(sock, id, method); return; }
             let task = AsyncRpcTask { connection: hub.clients[cidx].connection, cidx: cidx, id: id[..], method: method,
@@ -2605,7 +2629,7 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
         if desktopdata::storage_set(state, params, out) {
             if value::text(params, "kind") == "quick_chats" { invalidate_standby(hub, workspace, state, product); }
             send_text(sock, str("{\"id\":", id[..], ",\"result\":", out[..], "}"));
-            broadcast_all(hub, str("{\"event\":\"storage.updated\",\"data\":", out[..], "}")[..]);
+            broadcast_all(hub, str("{\"event\":\"storage.updated\",\"data\":{\"status\":", out[..], "}}")[..]);
         } else {
             send_text(sock, str("{\"id\":", id[..], ",\"error\":{\"code\":\"bad_request\",\"message\":\"Storage folder must be an empty absolute directory\"}}"));
         }
