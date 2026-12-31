@@ -568,7 +568,64 @@ fn agent_options(cwd: const u8[:], product: const u8[:], out: u8[>..]&, active_m
     out.append("],\"needsSession\":false}");
 }
 
-fn read_settings_patches(state: const u8[:], idle: i64&, close: bool&, timeout: i64&, port: i64&, resume: bool&, editor: u8[>..]&, notifications: bool&, auto_title: bool&) {
+struct Notifications {
+    mode: u8[..32] = "notifications",
+    complete: bool = true,
+    input: bool = true,
+    error: bool = true,
+    background: bool = true,
+    badge: bool = true,
+    scope: u8[..20] = "attention",
+    clear: u8[..20] = "on_thread_open",
+}
+
+fn patch_notifications(current: Notifications&, patch: json::Node?) -> bool {
+    var next = copy(current);
+    let enabled = json::member(patch, "notificationsEnabled");
+    if enabled {
+        let flag, valid = json::as_bool(enabled);
+        if !valid { return false; }
+        next.mode.clear();
+        next.mode.append(if flag { "notifications" } else { "off" });
+    }
+    let settings = json::member(patch, "notifications");
+    if settings {
+        if !value::is_object(settings) || !value::fields(settings, " mode onComplete onInput onError backgroundOnly badgeEnabled badgeScope badgeClear ") { return false; }
+        if json::member(settings, "mode") {
+            let mode = value::text(settings, "mode");
+            if mode != "off" && mode != "notifications" && mode != "sound" && mode != "notifications_and_sound" { return false; }
+            next.mode.clear();
+            next.mode.append(mode);
+        }
+        if json::member(settings, "badgeScope") {
+            let scope = value::text(settings, "badgeScope");
+            if scope != "attention" && scope != "needs_input" { return false; }
+            next.scope.clear();
+            next.scope.append(scope);
+        }
+        if json::member(settings, "badgeClear") {
+            let clear = value::text(settings, "badgeClear");
+            if clear != "on_thread_open" && clear != "on_window_focus" { return false; }
+            next.clear.clear();
+            next.clear.append(clear);
+        }
+        for name in ["onComplete", "onInput", "onError", "backgroundOnly", "badgeEnabled"] {
+            let field = json::member(settings, name);
+            if !field { continue; }
+            let flag, valid = json::as_bool(field);
+            if !valid { return false; }
+            if name == "onComplete" { next.complete = flag; }
+            else if name == "onInput" { next.input = flag; }
+            else if name == "onError" { next.error = flag; }
+            else if name == "backgroundOnly" { next.background = flag; }
+            else { next.badge = flag; }
+        }
+    }
+    current = next;
+    return true;
+}
+
+fn read_settings_patches(state: const u8[:], idle: i64&, close: bool&, timeout: i64&, port: i64&, resume: bool&, editor: u8[>..]&, notifications: Notifications&, auto_title: bool&) {
     var raw: u8[>..] = [];
     if !store::read_bounded(config::join_path(state, "desktop-settings.jsonl"), 1048576, raw) { return; }
     for line in split(raw, '\n') {
@@ -585,7 +642,7 @@ fn read_settings_patches(state: const u8[:], idle: i64&, close: bool&, timeout: 
         if json::member(patch, "port") { port = value::number(patch, "port", port); }
         if json::member(patch, "remoteResume") { resume = value::flag(patch, "remoteResume"); }
         if json::member(patch, "externalEditor") { editor.clear(); editor.append(value::text(patch, "externalEditor")); }
-        if json::member(patch, "notificationsEnabled") { notifications = value::flag(patch, "notificationsEnabled"); }
+        patch_notifications(notifications, patch);
         if json::member(patch, "autoTitle") { auto_title = value::flag(patch, "autoTitle"); }
     }
 }
@@ -597,15 +654,20 @@ fn settings_get(state: const u8[:], out: u8[>..]&) {
     var port: i64 = 0;
     var resume = false;
     var editor: u8[>..] = [];
-    var notifications = true;
+    var notifications = Notifications { .. };
     var auto_title = false;
     read_settings_patches(state, idle, close, timeout, port, resume, editor, notifications, auto_title);
     let editor_json: u8[>..] = if editor.len > 0 { value::quoted(editor)[..] } else { str("null") };
     out.append(str("{\"agents\":{},\"customAcpAgents\":[],\"idleReleaseMinutes\":", idle,
         ",\"closeToTray\":", close, ",\"confirmationTimeoutSecs\":", timeout, ",\"port\":", port,
         ",\"remoteResume\":", resume, ",\"externalEditor\":", editor_json[..],
-        ",\"notificationsEnabled\":", notifications,
-        ",\"notifications\":{\"mode\":\"native\",\"onComplete\":true,\"onInput\":true,\"onError\":true,\"backgroundOnly\":false,\"badgeEnabled\":true,\"badgeScope\":\"all\",\"badgeClear\":\"onOpen\"},\"autoTitle\":", auto_title, "}"));
+        ",\"notificationsEnabled\":", notifications.mode[..] != "off",
+        ",\"notifications\":{\"mode\":", value::quoted(notifications.mode)[..],
+        ",\"onComplete\":", notifications.complete, ",\"onInput\":", notifications.input,
+        ",\"onError\":", notifications.error, ",\"backgroundOnly\":", notifications.background,
+        ",\"badgeEnabled\":", notifications.badge, ",\"badgeScope\":", value::quoted(notifications.scope)[..],
+        ",\"badgeClear\":", value::quoted(notifications.clear)[..], "},\"autoTitle\":", auto_title,
+        "}"));
 }
 
 fn settings_update(payload: const u8[:], state: const u8[:], out: u8[>..]&) -> bool {
@@ -615,6 +677,8 @@ fn settings_update(payload: const u8[:], state: const u8[:], out: u8[>..]&) -> b
     let patch = json::member(json::member(request, "params"), "patch");
     if issue.len != 0 || !value::fields(patch,
         " agents customAcpAgents idleReleaseMinutes closeToTray confirmationTimeoutSecs port remoteResume externalEditor notificationsEnabled notifications autoTitle ") { return false; }
+    var notifications = Notifications { .. };
+    if !patch_notifications(notifications, patch) { return false; }
     if !store::private_dir(state) { return false; }
     let file = config::join_path(state, "desktop-settings.jsonl");
     if !append_file(file, str(payload, "\n")) || !sync_file(file) { return false; }

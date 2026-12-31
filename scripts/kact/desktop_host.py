@@ -407,11 +407,20 @@ def websocket_smoke(port: int, token: str, product: str) -> None:
         settings = reply.get("result", {})
         if settings.get("idleReleaseMinutes") != 7 or "voice" in settings:
             raise RuntimeError(f"settings did not persist: {reply}")
+        notifications = settings.get("notifications", {})
+        if notifications.get("mode") != "notifications" or notifications.get("backgroundOnly") is not True:
+            raise RuntimeError(f"unexpected notification defaults: {notifications}")
+        request = b'{"id":71,"method":"settings.update","params":{"patch":{"notifications":{"onInput":false}}}}'
+        reply = send_rpc(connection, mask, 71, request)
+        if reply.get("result", {}).get("notifications") != notifications | {"onInput": False}:
+            raise RuntimeError(f"notification settings did not merge: {reply}")
         request = b'{"id":22,"method":"settings.update","params":{"patch":{"notificationsEnabled":false}}}'
         reply = send_rpc(connection, mask, 22, request)
         settings = reply.get("result", {})
         if settings.get("idleReleaseMinutes") != 7 or settings.get("notificationsEnabled") is not False:
             raise RuntimeError(f"settings patches did not merge: {reply}")
+        if settings.get("notifications") != notifications | {"mode": "off", "onInput": False}:
+            raise RuntimeError(f"notification opt-out did not persist: {reply}")
         storage_probe = Path(tempfile.mkdtemp(prefix="k-storage-probe-")).resolve()
         try:
             storage_request = json.dumps({"id": 29, "method": "storage.set", "params": {
