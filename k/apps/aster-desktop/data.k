@@ -121,6 +121,37 @@ fn locate_session_dir(state: const u8[:], cwd: const u8[:], native: const u8[:],
     return false;
 }
 
+fn saved_workspaces(state: const u8[:], cwd: const u8[:]) -> u8[>..] {
+    var paths: u8[>..] = [];
+    var raw: u8[>..] = [];
+    if !store::read_bounded(config::join_path(state, "desktop-projects.json"), 262144, raw) { return paths; }
+    var nodes: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let list, err = json::parse(raw, nodes, decoded);
+    guard list else { return paths; }
+    if err.len > 0 || !value::is_array(list) { return paths; }
+    json::each(list) { item =>
+        let project = value::text(item, "path");
+        if project.len > 0 && project != cwd && !contains(project, 0) && stat_kind(project, false) == 2 {
+            paths.append(project);
+            paths.push(0);
+        }
+    }
+    return paths;
+}
+
+// A thread ID carries no cwd. Resolve it only against registered projects
+// and require the session metadata to match the candidate workspace.
+fn thread_workspace(state: const u8[:], cwd: const u8[:], native: const u8[:]) -> u8[>..] {
+    var dir: u8[>..] = [];
+    if locate_session_dir(state, cwd, native, dir) { return str(cwd); }
+    let projects = saved_workspaces(state, cwd);
+    for project in split(projects[..], 0) {
+        if project.len > 0 && locate_session_dir(state, project, native, dir) { return str(project); }
+    }
+    return str(cwd);
+}
+
 fn interrupted_turn_resumable(native: const u8[:], cwd: const u8[:], state: const u8[:]) -> bool {
     var dir: u8[>..] = [];
     if !locate_session_dir(state, cwd, native, dir) { return false; }
@@ -198,6 +229,12 @@ fn list_threads_into(cwd: const u8[:], state: const u8[:], seen_ids: u8[>..]&, f
     let ws_state = config::join_path(cwd, ".aster");
     if ws_state[..] != state {
         append_listed_store(ws_state, cwd, state, seen_ids, first, out);
+    }
+    let projects = saved_workspaces(state, cwd);
+    for project in split(projects[..], 0) {
+        if project.len > 0 {
+            append_listed_store(config::join_path(project, ".aster"), project, state, seen_ids, first, out);
+        }
     }
     desktophistory::list_into(seen_ids, first, out, cwd);
 }
@@ -298,6 +335,7 @@ fn thread_items(native: const u8[:], cwd: const u8[:], state: const u8[:], out: 
     }
     out.append("{\"items\":[");
     var first = true;
+    var prompt: u8[>..] = [];
     for line in split(raw, '\n') {
         if line.len == 0 { continue; }
         var nodes: json::Node[>..] = [];
@@ -310,7 +348,20 @@ fn thread_items(native: const u8[:], cwd: const u8[:], state: const u8[:], out: 
         let key = value::text(fact, "key");
         if seq < 1 || key.len == 0 || !payload { continue; }
         let text = value::text(payload, "text");
-        if (kind != "user.message" && kind != "model.turn") || value::text(payload, "kind") != "text" { continue; }
+        if kind == "model.failed" {
+            let status = value::number(payload, "http_status", -1);
+            if status < 400 || status > 599 { continue; }
+            if !first { out.push(','); }
+            first = false;
+            let turn_id = if prompt.len > 0 { value::quoted(prompt) } else { str("null") };
+            format(out, "{\"id\":", value::quoted(key)[..], ",\"ordinal\":", seq,
+                ",\"ts\":null,\"turnId\":", turn_id[..], ",\"type\":\"notice\",\"level\":\"error\",\"text\":\"Model request failed (HTTP ",
+                status, ").\"}");
+            continue;
+        }
+        if kind == "model.turn" {
+            if value::text(payload, "kind") != "text" { continue; }
+        } else if kind != "user.message" || text.len == 0 { continue; }
         if !first { out.push(','); }
         first = false;
         if kind == "user.message" {
@@ -318,6 +369,9 @@ fn thread_items(native: const u8[:], cwd: const u8[:], state: const u8[:], out: 
                 ",\"ts\":null,\"turnId\":", value::quoted(key)[..],
                 ",\"type\":\"user_message\",\"content\":[{\"type\":\"text\",\"text\":",
                 value::quoted(text)[..], "}]}");
+            let saved = str(key);
+            prompt.clear();
+            prompt.append(saved);
         } else {
             format(out, "{\"id\":", value::quoted(key)[..], ",\"ordinal\":", seq,
                 ",\"ts\":null,\"turnId\":null,\"type\":\"agent_message\",\"text\":",

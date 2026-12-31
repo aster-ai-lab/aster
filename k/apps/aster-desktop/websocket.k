@@ -1118,9 +1118,12 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
         let open_separator = find(tid, ":");
         let open_agent = if open_separator > 0 { tid[..open_separator] } else { "aster" };
         let lidx = find_live(hub, tid);
+        let base = if lidx >= 0 { str(hub.threads[lidx].cwd[..]) }
+            else if open_agent == "aster" { desktopdata::thread_workspace(state, workspace, native) }
+            else { str(workspace) };
         var opts_wrap: u8[>..] = [];
         if open_agent == "aster" {
-            desktopdata::agent_options(if lidx >= 0 { hub.threads[lidx].cwd[..] } else { workspace }, product, opts_wrap,
+            desktopdata::agent_options(base[..], product, opts_wrap,
                 if lidx >= 0 { hub.threads[lidx].mode[..] } else { "yolo" });
         } else { opts_wrap.append("{\"options\":[],\"commands\":[]}"); }
         var onodes: json::Node[>..] = [];
@@ -1152,7 +1155,7 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
             if !desktopdata::thread_items_array(native, workspace, state, items_arr, dir, open_agent) {
                 items_arr.append("[]");
             }
-        } else if desktopdata::thread_items_array(native, workspace, state, items_arr, dir, open_agent) {
+        } else if desktopdata::thread_items_array(native, base[..], state, items_arr, dir, open_agent) {
             desktopdata::thread_flags(dir, archived, pinned);
             desktopdata::thread_title(dir, title);
         }
@@ -1161,7 +1164,7 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
         let summary: u8[>..] = if native_summary.len > 0 { str(native_summary[..]) } else {
             str("{\"id\":", value::quoted(full_id)[..], ",\"agentId\":", value::quoted(open_agent)[..], ",\"nativeId\":",
             value::quoted(native)[..], ",\"title\":", value::quoted(title)[..], ",\"preview\":null,\"cwd\":",
-            value::quoted(workspace)[..], ",\"createdAt\":null,\"updatedAt\":0,\"source\":", value::quoted(open_agent)[..], ",\"origin\":null,",
+            value::quoted(base)[..], ",\"createdAt\":null,\"updatedAt\":0,\"source\":", value::quoted(open_agent)[..], ",\"origin\":null,",
             "\"status\":\"idle\",\"live\":false,\"resumable\":", if open_agent == "aster" || open_agent == "claude" || open_agent == "codex" { "true" } else { "false" }, ",\"parent\":null,\"childCount\":0,\"model\":null,",
             "\"archived\":", archived, ",\"pinned\":", pinned, ",\"internal\":false,\"unseenFailureId\":null}")
         };
@@ -1233,7 +1236,22 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
                 var cmd_ch = channel::ByteChannel { id: 0 };
                 var ready_ch = channel::ByteChannel { id: 0 };
                 var worker: i64 = 0;
-                let base = if lidx >= 0 { str(hub.threads[lidx].cwd[..]) } else { str(workspace) };
+                let base = if lidx >= 0 { str(hub.threads[lidx].cwd[..]) }
+                    else if requested_agent == "aster" { desktopdata::thread_workspace(state, workspace, native) }
+                    else { str(workspace) };
+                // Capture before ACP accepts the next prompt so the new message is not replayed twice.
+                var prior: u8[>..] = [];
+                if lidx < 0 && requested_agent == "aster" {
+                    var prior_dir: u8[>..] = [];
+                    desktopdata::thread_items_array(native, base[..], state, prior, prior_dir);
+                } else { prior.append("[]"); }
+                var prior_nodes: json::Node[>..] = [];
+                var prior_text: u8[>..] = [];
+                let items, issue = json::parse(prior, prior_nodes, prior_text);
+                if !items || issue.len > 0 || !value::is_array(items) {
+                    send_text(sock, str("{\"id\":", id[..], ",\"error\":{\"code\":\"internal\",\"message\":\"Cannot restore thread history\"}}"));
+                    return;
+                }
                 let tmodel = if lidx >= 0 { str(hub.threads[lidx].model[..]) } else { str("") };
                 let tmode = if lidx >= 0 { str(hub.threads[lidx].mode[..]) } else { str("yolo") };
                 var requested_state: u8[>..] = [];
@@ -1297,6 +1315,11 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
                         hub.threads[slot].id.append(str(requested_agent, ":", native)[..]);
                         hub.threads[slot].native_id.append(native);
                         hub.threads[slot].cwd.append(base[..]);
+                        json::each(items) { item =>
+                            let ordinal = value::number(item, "ordinal", 0);
+                            hub.threads[slot].ordinal = max(hub.threads[slot].ordinal, ordinal);
+                            push_item(hub, slot, ordinal, "", value::encode(item)[..]);
+                        }
                         var existing_dir: u8[>..] = [];
                         var existing_title: u8[>..] = [];
                         if desktopdata::locate_session_dir(state, base[..], native, existing_dir) {
@@ -1453,7 +1476,9 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
         var items: u8[>..] = [];
         let items_sep = find(tid, ":");
         let items_agent = if items_sep > 0 { tid[..items_sep] } else { "aster" };
-        desktopdata::thread_items(native_thread_id(tid), workspace, state, items, items_agent);
+        let base = if items_agent == "aster" { desktopdata::thread_workspace(state, workspace, native_thread_id(tid)) }
+            else { str(workspace) };
+        desktopdata::thread_items(native_thread_id(tid), base[..], state, items, items_agent);
         send_text(sock, str("{\"id\":", id[..], ",\"result\":", items[..], "}"));
         return;
     }
