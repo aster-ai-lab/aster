@@ -397,3 +397,30 @@ fn test_background_observation_order_is_independent_of_tail_order() {
     assert(effects::remember_paths(log, latest, effects::observed("next-run", 2, 3)) == 1);
     assert(log.entries[0].kind == 2 && log.entries[0].mode == 448);
 }
+
+fn test_unchanged_unreadable_file_does_not_mark_small_workspace_incomplete() {
+    var dir: u8[>..] = [];
+    assert(os::create_temp_dir("aster-k-unreadable-", dir));
+    let locked = config::join_path(dir, "locked.dat");
+    let work = config::join_path(dir, "work.txt");
+    defer {
+        chmod(locked, 384);
+        os::remove_dir_all(dir);
+    }
+    assert(write_file(locked, "secret-bytes") && chmod(locked, 0));
+    assert(write_file(work, "v1"));
+    var before = effects::Snapshot { .. };
+    effects::capture(before, dir);
+    assert(!before.partial);
+    sleep_ms(20);
+    assert(write_file(work, "v2-updated"));
+    var after = effects::Snapshot { .. };
+    effects::capture(after, dir);
+    assert(!after.partial);
+    var changed = false;
+    let delta = effects::delta(before, after, changed);
+    assert(changed);
+    assert(find(delta[..], "\"completeness\":\"complete\"") >= 0);
+    assert(find(delta[..], "\"path\":\"work.txt\"") >= 0);
+    assert(find(delta[..], "locked.dat") < 0);
+}

@@ -230,7 +230,7 @@ fn capture(snapshot: Snapshot&, root: const u8[:], cancel: sync::CancelToken = s
     // As in Reconcile's non-Git walk, a large tree uses device, inode,
     // permissions, size and both nanosecond timestamps. Only affected
     // paths need full content hashes for the effect receipt.
-    finish_capture(snapshot, !require_content && (snapshot.items.len > 64 || snapshot.bytes > 1048576));
+    finish_capture(snapshot, !require_content);
 }
 
 fn finish_capture(snapshot: Snapshot&, defer_content: bool) {
