@@ -855,6 +855,21 @@ fn settings_update(payload: const u8[:], state: const u8[:], out: u8[>..]&, loca
     if stat_kind(file, false) != 0 && !store::read_bounded(file, 1048576, raw) { return false; }
     format(raw, "{\"launchSettingsV1\":true,\"clientAccessV1\":true,\"params\":{\"patch\":", value::encode(patch)[..], "}}\n");
     if raw.len > 1048576 || !store::write_private(file, raw) { return false; }
+    if json::member(patch, "clientAccess") || json::member(patch, "strictIsolation") {
+        let audit_file = config::join_path(state, "access-audit.jsonl");
+        var audit_raw: u8[>..] = [];
+        if stat_kind(audit_file, false) != 0 { store::read_bounded(audit_file, 262144, audit_raw); }
+        let iso_node = json::member(patch, "strictIsolation");
+        let access_node = json::member(patch, "clientAccess");
+        var entry: u8[>..] = [];
+        format(entry, "{\"at\":", time::wall_ns() / 1000000, ",\"event\":\"access_policy_updated\"");
+        if iso_node { format(entry, ",\"strictIsolation\":", value::flag(patch, "strictIsolation")); }
+        if access_node { format(entry, ",\"clientAccess\":", value::encode(access_node)[..]); }
+        entry.append("}\n");
+        if audit_raw.len + entry.len > 262144 { audit_raw.clear(); }
+        audit_raw.append(entry[..]);
+        store::write_private(audit_file, audit_raw);
+    }
     settings_get(state, out, local);
     return true;
 }

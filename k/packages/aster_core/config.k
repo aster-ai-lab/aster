@@ -628,6 +628,15 @@ fn select_default(cat: Catalog&) {
     }
 }
 
+fn credential_source(p: const Provider&, m: const Model&) -> const u8[:] {
+    return if p.imported && !m.has_key && p.id.len > 0 { p.id[..] } else { "configured" };
+}
+
+fn request_host(p: const Provider&, m: const Model&) -> u8[>..] {
+    let conn = connection(p, m);
+    return str(if protocol_of(conn) == "codex" { "chatgpt.com" } else { service_host(conn.url) });
+}
+
 fn service_host(raw: const u8[:]) -> const u8[:] {
     let sep = find(raw, "://");
     if sep < 0 { return ""; }

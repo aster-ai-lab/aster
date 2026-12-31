@@ -574,6 +574,13 @@ fn drive_inner(run: const Run&, log: effects::Journal&, history: u8[>..]&, total
             if detached { scoped_context.append(retry_context[history.len..]); }
         }
         let exhausted = finalize || !policy::tool_capacity(run.max_tool_rounds, log.tool_runs, 1);
+        let audit = str("{\"model\":", value::quoted(run.model.id)[..],
+            ",\"credential_source\":", value::quoted(config::credential_source(run.provider, run.model))[..],
+            ",\"service_host\":", value::quoted(config::request_host(run.provider, run.model)[..])[..], "}");
+        if !effects::append(log, "request.audit", str("req:", log.seq + 1), "", audit[..]) {
+            error.append(effects::UNAVAILABLE);
+            return "error";
+        }
         if run.observe { post(Event { kind: MODEL_OPENED, owner: run.owner, .. }); }
         let accepted = model::infer(run, if use_scoped { scoped_context[..] } else if detached { retry_context[..] } else { history[..] }, reply, totals, false, run.cancel, error, false, "", exhausted);
         if run.observe { post(Event { kind: MODEL_CLOSED, owner: run.owner, .. }); }
