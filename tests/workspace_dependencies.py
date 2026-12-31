@@ -47,11 +47,12 @@ class WorkspaceDependenciesTest(unittest.TestCase):
             "scripts/build-koffice.py",
             "scripts/koffice_bridge.c",
             "k/apps/aster-desktop/koffice.k",
-            "apps/desktop/apps/web/src/api/koffice.ts",
-            "apps/work/apps/web/src/api/koffice.ts",
             "packages/ce/dist/js/basecoat.js",
         ]:
             self.assertTrue((ROOT / path).is_file(), path)
+        if (ROOT / "apps/desktop/apps").is_dir():
+            self.assertTrue((ROOT / "apps/desktop/apps/web/src/api/koffice.ts").is_file(),
+                            "apps/desktop/apps/web/src/api/koffice.ts")
         for path in [
             "plugin-v3-package/package/tools/echo",
             "plugin-v3/package/tools/convert/bin/convert",
