@@ -96,6 +96,35 @@ class Connections(ProviderCase):
         self.assertEqual(self.model.requests[-1]["model"], "sample-model")
         self.assertIn("provider.readKey", self.calls)
 
+    def test_provider_probe_reports_only_models_or_stable_status(self):
+        class Catalog(replay.Model):
+            def do_GET(self):
+                self.server.requests.append((self.path, self.headers.get("Authorization")))
+                self.send_response(self.server.status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Location", "/should-not-follow")
+                self.end_headers()
+                self.wfile.write(json.dumps({"data": [{"id": "m1"}, {"id": "m1"}, {"id": "m2"}],
+                                             "debug": "private-provider-message"}).encode())
+
+        self.model.RequestHandlerClass = Catalog
+        endpoint = f"http://127.0.0.1:{self.model.server_port}/coding/v1"
+        params = dict(endpoint=endpoint, protocol="openai", apiKey="synthetic-only")
+        for code, status in [(200, "available"), (401, "unauthorized"), (403, "forbidden"),
+                                               (404, "unsupported"), (429, "rateLimited"), (302, "unsupported")]:
+            self.model.status = code
+            packet = self.request("providers.probe", **params)
+            expected = {"status": status}
+            if code == 200:
+                expected["models"] = ["m1", "m2"]
+            self.assertEqual(packet.get("result"), expected, packet)
+        self.assertEqual(self.model.requests, [("/coding/v1/models", "Bearer synthetic-only")] * 6)
+        for invalid in [{"apiKey": "a\r\nb"}, {"endpoint": endpoint + "?x=1"},
+                                      {"endpoint": "http://example.invalid/v1"}]:
+            result = self.request("providers.probe", **(params | invalid))
+            self.assertEqual(result["result"], {"status": "invalid"})
+        self.assertEqual(len(self.model.requests), 6)
+
     def test_vault_provider_restarts_and_removal_revokes_access(self):
 
         class Model(replay.Model):

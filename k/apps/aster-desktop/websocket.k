@@ -24,6 +24,7 @@ import .data;
 import .acp_runtime;
 import .harnesses;
 import .connections;
+import .providers;
 import .history;
 import .claude_runtime;
 import .codex_runtime;
@@ -44,6 +45,7 @@ struct Sub {
 }
 
 struct Client {
+    connection: i64 = 0,
     active: bool = false,
     socket: i64 = 0,
     authenticated: bool = false,
@@ -1883,12 +1885,12 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
         return;
     }
     if method == "fs.list" {
-        let task = AsyncRpcTask { cidx: cidx, id: id[..], method: "fs.list", arg1: value::text(params, "path"), arg2: "", workspace: workspace, product: product };
+        let task = AsyncRpcTask { connection: hub.clients[cidx].connection, cidx: cidx, id: id[..], method: "fs.list", arg1: value::text(params, "path"), arg2: "", workspace: workspace, product: product };
         thread_spawn(async_rpc_worker, copy(task));
         return;
     }
     if method == "fs.find" {
-        let task = AsyncRpcTask { cidx: cidx, id: id[..], method: "fs.find", arg1: value::text(params, "cwd"), arg2: value::text(params, "query"), workspace: workspace, product: product };
+        let task = AsyncRpcTask { connection: hub.clients[cidx].connection, cidx: cidx, id: id[..], method: "fs.find", arg1: value::text(params, "cwd"), arg2: value::text(params, "query"), workspace: workspace, product: product };
         thread_spawn(async_rpc_worker, copy(task));
         return;
     }
@@ -1920,17 +1922,17 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
         return;
     }
     if method == "workspace.gitStatus" {
-        let task = AsyncRpcTask { cidx: cidx, id: id[..], method: "workspace.gitStatus", arg1: value::text(params, "cwd"), arg2: "", workspace: workspace, product: product };
+        let task = AsyncRpcTask { connection: hub.clients[cidx].connection, cidx: cidx, id: id[..], method: "workspace.gitStatus", arg1: value::text(params, "cwd"), arg2: "", workspace: workspace, product: product };
         thread_spawn(async_rpc_worker, copy(task));
         return;
     }
     if method == "workspace.gitDiff" {
-        let task = AsyncRpcTask { cidx: cidx, id: id[..], method: "workspace.gitDiff", arg1: value::text(params, "cwd"), arg2: value::text(params, "path"), workspace: workspace, product: product };
+        let task = AsyncRpcTask { connection: hub.clients[cidx].connection, cidx: cidx, id: id[..], method: "workspace.gitDiff", arg1: value::text(params, "cwd"), arg2: value::text(params, "path"), workspace: workspace, product: product };
         thread_spawn(async_rpc_worker, copy(task));
         return;
     }
     if method == "workspace.worktrees" {
-        let task = AsyncRpcTask { cidx: cidx, id: id[..], method: "workspace.worktrees", arg1: value::text(params, "cwd"), arg2: "", workspace: workspace, product: product };
+        let task = AsyncRpcTask { connection: hub.clients[cidx].connection, cidx: cidx, id: id[..], method: "workspace.worktrees", arg1: value::text(params, "cwd"), arg2: "", workspace: workspace, product: product };
         thread_spawn(async_rpc_worker, copy(task));
         return;
     }
@@ -1964,8 +1966,22 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
         send_text(sock, str("{\"id\":", id[..], ",\"result\":", out[..], "}"));
         return;
     }
+    if method == "providers.probe" {
+        if hub.clients[cidx].lan {
+            reply_rpc_error(sock, id[..], "forbidden", "Provider checks require a local client");
+            return;
+        }
+        let encoded = value::encode(params);
+        if encoded.len > 32768 {
+            reply_rpc_error(sock, id[..], "bad_request", "Provider request too large");
+            return;
+        }
+        let task = AsyncRpcTask { connection: hub.clients[cidx].connection, cidx: cidx, id: id[..], method: "providers.probe", arg1: encoded[..], arg2: "", workspace: workspace, product: product };
+        thread_spawn(async_rpc_worker, copy(task));
+        return;
+    }
     if method == "providers.native" {
-        let task = AsyncRpcTask { cidx: cidx, id: id[..], method: "providers.native", arg1: "", arg2: "", workspace: workspace, product: product };
+        let task = AsyncRpcTask { connection: hub.clients[cidx].connection, cidx: cidx, id: id[..], method: "providers.native", arg1: "", arg2: "", workspace: workspace, product: product };
         thread_spawn(async_rpc_worker, copy(task));
         return;
     }
@@ -2023,7 +2039,7 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
         return;
     }
     if method == "voice.transcribe" {
-        let task = AsyncRpcTask { cidx: cidx, id: id[..], method: method, arg1: payload, arg2: "", workspace: workspace, product: product, state: state };
+        let task = AsyncRpcTask { connection: hub.clients[cidx].connection, cidx: cidx, id: id[..], method: method, arg1: payload, arg2: "", workspace: workspace, product: product, state: state };
         thread_spawn(async_rpc_worker, copy(task));
         return;
     }
@@ -2086,7 +2102,7 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
         return;
     }
     if method == "app.checkUpdate" || method == "app.installUpdate" {
-        let task = AsyncRpcTask { cidx: cidx, id: id[..], method: method, arg1: "", arg2: "", workspace: workspace, product: product, state: state };
+        let task = AsyncRpcTask { connection: hub.clients[cidx].connection, cidx: cidx, id: id[..], method: method, arg1: "", arg2: "", workspace: workspace, product: product, state: state };
         thread_spawn(async_rpc_worker, copy(task));
         return;
     }
@@ -2623,6 +2639,7 @@ fn handle_acp_event(hub: Hub&, ev: const desktopev::HostEvent&, state: const u8[
 }
 
 struct AsyncRpcTask {
+    connection: i64,
     cidx: i64,
     id: u8[],
     method: u8[],
@@ -2657,6 +2674,11 @@ thread_fn async_rpc_worker(task: AsyncRpcTask) {
     } else if task.method[..] == "workspace.worktrees" {
         desktopdata::git_worktrees(task.arg1[..], task.workspace[..], out);
         format(payload, "{\"id\":", task.id[..], ",\"result\":", out[..], "}");
+    } else if task.method[..] == "providers.probe" {
+        let status = desktopproviders::probe(task.arg1, out);
+        format(payload, "{\"id\":", task.id[..], ",\"result\":{\"status\":", value::quoted(status)[..]);
+        if status == "available" { format(payload, ",\"models\":[", out[..], "]"); }
+        payload.append("}}");
     } else if task.method[..] == "providers.native" {
         desktopdata::providers_native(task.workspace[..], task.product[..], out);
         format(payload, "{\"id\":", task.id[..], ",\"result\":", out[..], "}");
@@ -2690,6 +2712,7 @@ thread_fn async_rpc_worker(task: AsyncRpcTask) {
     desktopev::post(desktopev::HostEvent {
         kind: desktopev::RPC_REPLY,
         slot: task.cidx,
+        code: task.connection,
         data: payload[..],
         ..
     });
@@ -2698,6 +2721,7 @@ thread_fn async_rpc_worker(task: AsyncRpcTask) {
 // Single-owner central event loop. Serializes all WebSocket writes and owns all mutable state.
 fn event_loop(workspace: const u8[:], state: const u8[:], product: const u8[:], secret: const u8[:]) {
     var hub = Hub { .. };
+    var connection: i64 = 0;
     var ko = desktopkoffice::Bridge { .. };
     var ko_peer = rpc::Peer { .. };
     spawn_standby(hub, workspace, state, product);
@@ -2710,7 +2734,9 @@ fn event_loop(workspace: const u8[:], state: const u8[:], product: const u8[:], 
             if desktop_policy::slot_admitted(hub.active_clients, MAX_CLIENTS) {
                 for i in MAX_CLIENTS {
                     if !hub.clients[i].active {
+                        connection++;
                         hub.clients[i] = Client {
+                            connection: connection,
                             active: true,
                             socket: ev.socket,
                             authenticated: ev.flag,
@@ -2749,7 +2775,9 @@ fn event_loop(workspace: const u8[:], state: const u8[:], product: const u8[:], 
             continue;
         }
         if ev.kind == desktopev::RPC_REPLY {
-            if ev.slot >= 0 && ev.slot < MAX_CLIENTS && hub.clients[ev.slot].active {
+            // A reload can reuse both the client slot and request ID while a worker is running.
+            if ev.slot >= 0 && ev.slot < MAX_CLIENTS && hub.clients[ev.slot].active &&
+               hub.clients[ev.slot].connection == ev.code {
                 send_text(hub.clients[ev.slot].socket, ev.data[..]);
             }
             continue;
