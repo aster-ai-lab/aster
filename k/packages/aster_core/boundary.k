@@ -14,7 +14,7 @@ import .artifacts;
 fn refusal(name: const u8[:], link: bool, pending: bool, result: u8[>..]&, sym_link: const u8[:] = "", sym_target: const u8[:] = "") {
     format(result, "Workspace boundary check failed. The host refused '", name, "' before execution. reason=",
         if link { "symlink_boundary_escape" } else { "workspace_boundary_escape" },
-        "; arguments_changed=false; execution_started=false. Use an admitted path inside this workspace. YOLO changes approval mode only; it does not expand workspace scope. Open a common parent directory as the workspace to access multiple projects.");
+        "; arguments_changed=false; execution_started=false. Use an admitted path inside this workspace. YOLO changes approval mode only; it does not expand workspace scope. Use a directory explicitly granted by the user for this session, or open a common parent directory as the workspace.");
     if link && sym_link.len > 0 && sym_target.len > 0 {
         format(result, "; hint=workspace symbolic link ", value::quoted(sym_link)[..], " resolves outside the workspace to ",
             value::quoted(sym_target)[..], ". Use an authorized workspace-local executable. For Python virtual environments, if authorized, create a fresh environment with python3 -m venv --copies <new-directory> and restore dependencies. Chat approval cannot override this denial");
@@ -102,10 +102,21 @@ fn inspect(run: const agent::Run&, name: const u8[:], args: json::Node?, pending
     if name == "bash" || (name == "background" && value::text(args, "action") == "start") {
         let command = value::text(args, "command");
         if command.len > 65536 || contains(command, 0) { result.append("Invalid shell command"); return false; }
-        let risk = shell_risk::inspect(command, review, 0, if run.unattended { run.workspace[..] } else { "" });
+        var paths: u8[>..] = [];
+        let risk = shell_risk::inspect_command(command, review, paths, 0, if run.unattended { run.workspace[..] } else { "" });
         if risk.len > 0 {
             format(result, "catastrophic_operation: ", risk, ". Requests for approval in chat cannot clear this hard denial. Choose a bounded alternative. execution_started=false.");
             return false;
+        }
+        if !run.unattended {
+            for operand in split(paths[..], 0) {
+                if operand.len == 0 { continue; }
+                var full: u8[>..] = [];
+                if !tools::resolve_for(run, operand, false, full, true, true) {
+                    refusal(name, escapes_link(run.workspace, operand), pending, result);
+                    return false;
+                }
+            }
         }
         var sym_link: u8[>..] = [];
         var sym_target: u8[>..] = [];

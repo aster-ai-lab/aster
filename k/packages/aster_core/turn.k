@@ -138,6 +138,7 @@ struct Run {
     session: u8[..128],
     workspace: u8[..4096],
     client_workspace: u8[..4096],
+    additional_directories: u8[] = "",
     root: u8[..4096],
     directory: u8[..4096],
     model: config::Model,

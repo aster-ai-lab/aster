@@ -52,6 +52,7 @@ root struct Client {
     startup_fork: bool = false,
     io: duplex::Endpoint = duplex::Endpoint { .. },
     session: u8[..256] = "",
+    directories: u8[>..] = [],
     error: u8[..256] = "",
     error_code: i64 = 0,
     connect_start: i64 = 0,
@@ -121,6 +122,7 @@ fn open(client: Client&, expected_build_id: const u8[:], directory: const u8[:],
     if (continue_last && resume.len > 0) || resume.len > client.session.cap || !unicode::valid_utf8(resume) {
         return fail(client, "Invalid session selection");
     }
+    client.directories.clear();
     var work: u8[>..] = [];
     client.timed_out = false;
     if interactive {
@@ -223,6 +225,7 @@ fn fork_latest(client: Client&, directory: const u8[:], target: const u8[:]) -> 
     client.lineage.selected = client.lineage.turns.len - 1;
     client.lineage.child = target;
     if !fork_step(client, .Prefix, directory) { return false; }
+    client.directories.clear();
     client.session = client.lineage.child[..];
     client.lineage = branch::History { .. };
     return true;
@@ -340,6 +343,7 @@ fn append_rules(data: u8[>..]&, rules: const u8[:]) {
 
 fn close(client: Client&) {
     duplex::close(client.io);
+    client.directories.clear();
     client.session.clear();
     client.disconnected = false;
     client.interrupted = false;
@@ -426,6 +430,17 @@ fn send_prompt(client: Client&, blocks: const u8[:], replace_active: bool, resum
     let title = client.aster && client.paired && !client.interactive;
     var posture: u8[>..] = [];
     if client.aster { format(posture, ",\"permissionPosture\":\"", wire_mode(client.mode), "\""); }
+    if client.aster && client.interactive && !resume_turn && client.directories.len > 0 {
+        posture.append(",\"aster/additionalDirectories\":[");
+        var first = true;
+        for root in split(client.directories[..], 0) {
+            if root.len == 0 { continue; }
+            if !first { posture.push(','); }
+            first = false;
+            posture.append(value::quoted(root)[..]);
+        }
+        posture.push(']');
+    }
     if output_schema.len > 0 { format(posture, ",\"outputSchema\":", output_schema); }
     let message = str("{\"jsonrpc\":\"2.0\",\"id\":", id, ",\"method\":\"session/prompt\",\"params\":{\"sessionId\":",
         value::quoted(client.session)[..], ",\"prompt\":", blocks,

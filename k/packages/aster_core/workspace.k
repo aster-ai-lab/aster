@@ -30,6 +30,36 @@ fn safe_component(part: const u8[:]) -> bool {
     return lower[..] != ".aster" && lower[..] != ".git" && lower[..] != ".ssh" && lower[..] != ".env" && !starts_with(lower[..], ".env.");
 }
 
+// Only a trusted interactive client supplies these roots. Keep canonical
+// paths so replacing a granted directory with a symlink cannot retarget it.
+fn valid_directory_grant(root: const u8[:]) -> bool {
+    if root.len == 0 || root.len > 4096 || !config::clean(root) || !path::is_abs(root) ||
+       path::dir(root).len == 0 || path::dir(root) == root || path::is_sep(root[root.len - 1]) { return false; }
+    var name = root;
+    while name.len > 0 {
+        let parent = path::dir(name);
+        if parent.len == 0 || parent == name { break; }
+        if !safe_component(path::base(name)) { return false; }
+        name = parent;
+    }
+    var actual: u8[>..] = [];
+    return stat_kind(root, false) == 2 && realpath(root, actual) && actual[..] == root;
+}
+
+fn directory_grants(entries: json::Node?, out: u8[>..]&) -> bool {
+    if !value::is_array(entries) { return false; }
+    guard entries else { return false; }
+    var count = 0;
+    json::each(entries) { entry =>
+        count++;
+        let root, ok = json::as_string(entry);
+        if count > 8 || !ok || !valid_directory_grant(root) { return false; }
+        out.append(root);
+        out.push(0);
+    }
+    return true;
+}
+
 fn resolve(workspace: const u8[:], requested: const u8[:], create: bool, target: u8[>..]&, allow_missing: bool = false,
            local_links: bool = false, inspect_leaf: bool = false) -> bool {
     if requested.len == 0 || requested.len > 4096 || !config::clean(requested) { return false; }
@@ -108,8 +138,14 @@ fn resolve_for(run: const agent::Run&, file: const u8[:], create: bool, out: u8[
             return resolve(run.workspace, file[alias.len + 1..], create, out, allow_missing, local_links, inspect_leaf);
         }
     }
-    // Approval mode changes interaction policy only. Every built-in file
-    // operation remains rooted at the admitted workspace.
+    if run.additional_directories.len > 0 && path::is_abs(file) && !inside(run.workspace, file) {
+        for root in split(run.additional_directories[..], 0) {
+            if root.len == 0 || !inside(root, file) { continue; }
+            var actual: u8[>..] = [];
+            if !realpath(root, actual) || actual[..] != root || stat_kind(root, false) != 2 { return false; }
+            return resolve(root, file, create, out, allow_missing, local_links, inspect_leaf);
+        }
+    }
     return resolve(run.workspace, file, create, out, allow_missing, local_links, inspect_leaf);
 }
 

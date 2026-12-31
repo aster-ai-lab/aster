@@ -70,6 +70,28 @@ class Selection(unittest.TestCase):
         self.opened(data, marker)
         self.assertFalse(Path((self.home / "scratch-name").read_text()).exists())
 
+    def test_extra_directories_are_local_and_revocable(self):
+        from tool_contracts import Playback, Spec
+
+        extra = self.home / "other folder"
+        extra.mkdir()
+        target = extra / "probe.txt"
+        target.write_text("terminal-granted", encoding="utf-8")
+        model = self.term.model
+        self.launch()
+        self.change(f"add-dir {extra}", "Read/write granted")
+        self.assertEqual(model.requests, [])
+        model.RequestHandlerClass = Playback
+        for label, expected in [("granted", "terminal-granted"), ("revoked", "workspace_boundary_escape")]:
+            model.active = Spec(label, "read", {"file_path": str(target)})
+            model.sent, model.outputs, model.debug = 0, [], False
+            self.view.observe(label, label)
+            self.view.observe("\r", "RECORDED", "Add a follow-up")
+            self.assertIn(expected, model.outputs[-1])
+            if label == "granted":
+                self.change("clear-dirs", "Session directory grants removed")
+        self.close()
+
     def test_editor_validates_acl_cleans_up_and_detects_simultaneous_save(self):
         original = self.config.read_bytes().replace(b'api_key = "test"', b'api_key = "synthetic-private"')
         self.config.write_bytes(original)

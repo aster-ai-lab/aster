@@ -354,7 +354,12 @@ fn refusal(command: const u8[:], depth: i64 = 0, work: const u8[:] = "") -> cons
     return if review { "command requires one-time interactive review" } else { "" };
 }
 
-recursive fn inspect(command: const u8[:], review: bool&, depth: i64 = 0, work: const u8[:] = "") -> const u8[:] {
+fn inspect(command: const u8[:], review: bool&, depth: i64 = 0, work: const u8[:] = "") -> const u8[:] {
+    var paths: u8[>..] = [];
+    return inspect_command(command, review, paths, depth, work);
+}
+
+recursive fn inspect_command(command: const u8[:], review: bool&, paths: u8[>..]&, depth: i64, work: const u8[:]) -> const u8[:] {
     if depth > 4 || command.len > 65536 { return "command exceeds analysis limits"; }
     var source_bytes: u8[..65536] = "";
     source_bytes.append(command);
@@ -370,6 +375,7 @@ recursive fn inspect(command: const u8[:], review: bool&, depth: i64 = 0, work: 
     }
     var initial = true;
     var word: u8[..65536] = [];
+    var redirect_operand = false;
     var quote: u8 = 0;
     var escape = false;
     var pending = false;
@@ -381,7 +387,7 @@ recursive fn inspect(command: const u8[:], review: bool&, depth: i64 = 0, work: 
         if ch == 0 || (!escape && quote == 0 && contains(" \t\r\n;&|<>()", ch)) {
             if pending {
                 if a.nested {
-                    let reason = inspect(word[..], review, depth + 1);
+                    let reason = inspect_command(word[..], review, paths, depth + 1, "");
                     if reason.len > 0 { return reason; }
                     a.nested = false;
                 } else {
@@ -409,17 +415,27 @@ recursive fn inspect(command: const u8[:], review: bool&, depth: i64 = 0, work: 
                         }
                     }
                     if a.test && starts_with(word[..], "$(") && ends_with(word[..], ")") {
-                        let reason = inspect(word[2..word.len - 1], review, depth + 1);
+                        let reason = inspect_command(word[2..word.len - 1], review, paths, depth + 1, "");
                         if reason.len > 0 { return reason; }
+                    }
+                    // Keep explicit path operands separate from the executable and
+                    // from heredoc text. Dynamic shell expansions still need review.
+                    if (!a.head || redirect_operand) && word[..] != "/dev/null" &&
+                        (path::is_abs(word) || word[..] == ".." || starts_with(word[..], "../") ||
+                         find(word[..], "/../") >= 0 || ends_with(word[..], "/..")) {
+                        paths.append(word[..]);
+                        paths.push(0);
                     }
                     let reason = observe(a, word, work, if initial { home[..] } else { "" });
                     if reason.len > 0 { return reason; }
                 }
+                redirect_operand = false;
                 pending = false;
                 glob = false;
                 word.clear();
             }
             if ch == '(' && i + 1 < source.len && source[i + 1] == ')' { return "shell function definition"; }
+            if ch == '<' || ch == '>' { redirect_operand = true; }
             if ch == '>' { a.redirect = true; }
             if ch == ';' || ch == '\n' { line_start = i + 1; }
             if contains("\n;&|()", ch) {

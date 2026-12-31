@@ -50,6 +50,12 @@ fn prompt(server: Server&, cat: const config::Catalog&, index: i64, id: const u8
         invalid(id, "Only an idle interactive session can resume an interrupted text turn.");
         return;
     }
+    var directories: u8[>..] = [];
+    let grants = json::member(meta, "aster/additionalDirectories");
+    if grants && (server.unattended || s.source_review || resume || !tools::directory_grants(grants, directories)) {
+        invalid(id, "Additional directories require an interactive turn and up to eight existing canonical directory paths");
+        return;
+    }
     let rule = json::member(meta, "outputSchema");
     var document: u8[>..] = [];
     if rule {
@@ -122,10 +128,10 @@ fn prompt(server: Server&, cat: const config::Catalog&, index: i64, id: const u8
     let explicit = value::flag(meta, "generateTitle") && !json::member(meta, "outputSchema");
     s.boundary_seq = if value::flag(meta, "aster/turnBoundary") { transcript::current_seq(s.directory, s.id) } else { -1 };
     launch_job(server, cat, index, id, prompt_id, text, user, timeout, 0, 0, resume, explicit, document,
-        observation_requested(meta, prompt_id));
+        observation_requested(meta, prompt_id), false, directories[..]);
 }
 
-fn launch_job(server: Server&, cat: const config::Catalog&, index: i64, id: const u8[:], prompt_id: const u8[:], text: const u8[:], user: const u8[:], timeout: i64, compact: i64, snapshot: i64, resume: bool = false, explicit_title: bool = false, schema_json: const u8[:] = "", observe: bool = false, media: bool = false) {
+fn launch_job(server: Server&, cat: const config::Catalog&, index: i64, id: const u8[:], prompt_id: const u8[:], text: const u8[:], user: const u8[:], timeout: i64, compact: i64, snapshot: i64, resume: bool = false, explicit_title: bool = false, schema_json: const u8[:] = "", observe: bool = false, media: bool = false, directories: const u8[:] = "") {
     let s: Session& = server.sessions[index];
     // Freeze profiles for the entire turn. The child must use the definition
     // the model was offered, even if its file changes while the model runs.
@@ -179,7 +185,7 @@ fn launch_job(server: Server&, cat: const config::Catalog&, index: i64, id: cons
     let run = agent::Run {
         observe: observe,
         publish_plan: s.mode == 1 && !s.source_review && !resume && !server.unattended && compact == 0,
-        owner: index, session: s.id, workspace: s.workspace, client_workspace: s.client_workspace, root: s.state,
+        owner: index, session: s.id, workspace: s.workspace, client_workspace: s.client_workspace, additional_directories: directories, root: s.state,
         directory: s.directory, model: selected, provider: cat.providers[selected.provider],
         role: s.role, mode: s.mode, cancel: s.cancel, replies: s.replies, controls: s.controls, confirmation_sec: timeout, track_approvals: true,
         client_read: server.client.read_files && s.documents, client_write: server.client.write_files && s.documents,

@@ -104,7 +104,7 @@ def authorize(spec, tool, decisions):
     return "allow-once"
 
 
-def execute(peer, server, spec, debug):
+def execute(peer, server, spec, debug, *, sid=None, meta=None):
     # The same synthetic names are used for both arms. No case can inherit
     # another case's file effects or ACP grants.
     directory = peer.workspace / "sample"
@@ -115,13 +115,16 @@ def execute(peer, server, spec, debug):
         path = directory / name
         path.parent.mkdir(exist_ok=True, parents=True)
         path.write_bytes(text.encode())
-    session = peer.rpc("session/new", dict(cwd=str(peer.workspace), mcpServers=[]))["result"]
-    sid = session["sessionId"]
+    if sid is None:
+        session = peer.rpc("session/new", dict(cwd=str(peer.workspace), mcpServers=[]))["result"]
+        sid = session["sessionId"]
     peer.request += 1
     server.active, server.sent, server.outputs, server.available = spec, 0, [], False
     start = time.monotonic_ns()
-    send(peer, dict(method="session/prompt", id=peer.request, params=dict(sessionId=sid,
-         prompt=[dict(type="text", text="Perform the specified file operation, then confirm. " + spec.label)])))
+    params = dict(sessionId=sid, prompt=[dict(type="text", text="Perform the specified file operation, then confirm. " + spec.label)])
+    if meta is not None:
+        params["_meta"] = meta
+    send(peer, dict(method="session/prompt", id=peer.request, params=params))
     decisions, starts, ends, summaries = [], {}, {}, []
     errors = []
     while True:

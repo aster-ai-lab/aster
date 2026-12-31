@@ -50,3 +50,22 @@ class ShellPaths(unittest.TestCase):
         self.check_shell("remove", "rm -rf " + shlex.quote(str(target)),
                          files={"archives/keep.txt": "keep"}, success=False,
                          required=("catastrophic_operation", "Trash", "manually"))
+
+    def test_file_and_shell_share_explicit_grants(self):
+        folder = self.peer.root / "额外 文件"
+        folder.mkdir()
+        target = folder / "one.txt"
+        target.write_text("outside-marker\n", encoding="utf-8")
+        for tool, args in [("read", {"file_path": str(target)}),
+                           ("bash", {"command": "cat " + shlex.quote(str(target))})]:
+            sid = self.peer.rpc("session/new", dict(cwd=str(self.peer.workspace), mcpServers=[]))["result"]["sessionId"]
+            for i, grant in enumerate((False, True, False)):
+                with self.subTest(tool=tool, turn=i):
+                    meta = {"permissionPosture": "yolo"}
+                    if grant:
+                        meta["aster/additionalDirectories"] = [str(folder)]
+                    spec = Spec(f"{tool}{i}", tool, args, success=grant)
+                    row = execute(self.peer, self.server, spec, True, sid=sid, meta=meta)
+                    self.assertTrue(row["ok"], row)
+                    self.assertIn("outside-marker" if grant else "workspace_boundary_escape",
+                                  self.server.outputs[-1])

@@ -9,6 +9,8 @@ import aster_json;
 import aster_acp_client;
 import aster_acp_client.history;
 import aster_core.memory_record;
+import aster_core.workspace;
+import path;
 import aster_core.recurring;
 import aster_cli.persistence;
 import aster_cli.doctor;
@@ -978,6 +980,33 @@ fn submit(chat: Chat&, client: acpclient::Client&, text: const u8[:]) -> bool {
             if chat.mode != .Minimal { chat.note = "Use /expand in minimal mode"; }
             else if chat.collapsed.len == 0 { chat.note = "No collapsed output"; }
             else { chat.expand = true; }
+            return true;
+        }
+        if input == "/add-dir" || starts_with(input, "/add-dir ") || input == "/clear-dirs" {
+            if !client.aster || !client.interactive || !client.paired || client.active {
+                chat.note = "Directory grants require an idle local Aster session";
+            } else if input == "/clear-dirs" {
+                client.directories.clear();
+                chat.note = "Session directory grants removed";
+            } else {
+                let folder = trim(input[8..]);
+                var actual: u8[>..] = [];
+                if folder.len > 4096 || !path::is_abs(folder) || !realpath(folder, actual) ||
+                   !tools::valid_directory_grant(actual) {
+                    chat.note = "Use /add-dir <absolute directory> for this session";
+                    return true;
+                }
+                var count = 0;
+                for root in split(client.directories[..], 0) {
+                    if root.len == 0 { continue; }
+                    if root == actual[..] { chat.note = "Directory already granted"; return true; }
+                    count++;
+                }
+                if count >= 8 { chat.note = "Eight directories already granted. Use /clear-dirs to reset"; return true; }
+                client.directories.append(actual[..]);
+                client.directories.push(0);
+                chat.note = "Read/write granted for this session. Revoke with /clear-dirs";
+            }
             return true;
         }
         if input == "/new" || input == "/clear" {
