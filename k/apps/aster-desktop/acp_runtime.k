@@ -31,6 +31,7 @@ struct Launch {
     model: u8[],
     mode: u8[],
     prompt: u8[],
+    directories: u8[] = "",
     servers: u8[] = "",
     resume_interrupted: bool = false,
     product: u8[],
@@ -400,10 +401,20 @@ fn handle_acp_update(slot: i64, update: json::Node?) {
 
 fn run_prompt_turn(slot: i64, peer: rpc::Peer&, session_id: const u8[:], prompt_blocks: const u8[:],
                    req_id: i64&, auto_approve: bool, cmd_ch: channel::ByteChannel, resume_interrupted: bool = false,
-                   pre_sent_id: i64 = 0) -> bool {
+                   pre_sent_id: i64 = 0, directories: const u8[:] = "") -> bool {
     let prompt_id = if pre_sent_id > 0 { pre_sent_id } else { req_id };
     if pre_sent_id <= 0 {
         req_id++;
+        var meta: u8[>..] = [];
+        if directories.len > 0 || desktopcomputer::bridge_ready() {
+            meta.append(",\"_meta\":{");
+            if directories.len > 0 { format(meta, "\"aster/additionalDirectories\":", directories); }
+            if desktopcomputer::bridge_ready() {
+                if directories.len > 0 { meta.push(','); }
+                meta.append("\"aster/computerUse\":true");
+            }
+            meta.push('}');
+        }
         let msg: u8[>..] = if resume_interrupted {
             str("{\"jsonrpc\":\"2.0\",\"id\":", prompt_id,
                 ",\"method\":\"session/prompt\",\"params\":{\"sessionId\":", value::quoted(session_id)[..],
@@ -412,7 +423,7 @@ fn run_prompt_turn(slot: i64, peer: rpc::Peer&, session_id: const u8[:], prompt_
             str("{\"jsonrpc\":\"2.0\",\"id\":", prompt_id,
                 ",\"method\":\"session/prompt\",\"params\":{\"sessionId\":", value::quoted(session_id)[..],
                 ",\"prompt\":", prompt_blocks,
-                if desktopcomputer::bridge_ready() { ",\"_meta\":{\"aster/computerUse\":true}" } else { "" },
+                meta[..],
                 "}}")
         };
         if !send_acp(slot, peer, msg[..]) {
@@ -760,7 +771,7 @@ fn build_session_meta(load: bool, model: const u8[:], mode: const u8[:], new_sid
 
 fn drive_initialized_peer(peer: rpc::Peer&, slot: i64, cwd: const u8[:], initial_session_id: const u8[:],
                           new_session: bool, model: const u8[:], mode: const u8[:], prompt: const u8[:],
-                          resume_interrupted: bool, cmd_ch: channel::ByteChannel, ready_ch: channel::ByteChannel, servers: const u8[:] = "") {
+                          resume_interrupted: bool, cmd_ch: channel::ByteChannel, ready_ch: channel::ByteChannel, directories: const u8[:] = "", servers: const u8[:] = "") {
     var auto_approve = mode != "ask" && mode != "default";
     var session_id = str(initial_session_id);
     var req_id: i64 = 2;
@@ -841,7 +852,7 @@ fn drive_initialized_peer(peer: rpc::Peer&, slot: i64, cwd: const u8[:], initial
             return;
         }
     } else if prompt.len > 0 {
-        if !run_prompt_turn(slot, peer, session_id[..], prompt, req_id, auto_approve, cmd_ch, false, pipelined_prompt_id) {
+        if !run_prompt_turn(slot, peer, session_id[..], prompt, req_id, auto_approve, cmd_ch, false, pipelined_prompt_id, directories) {
             desktopev::post(desktopev::HostEvent { kind: desktopev::ACP_EXITED, slot: slot, .. });
             return;
         }
@@ -870,7 +881,9 @@ fn drive_initialized_peer(peer: rpc::Peer&, slot: i64, cwd: const u8[:], initial
             let parts = json::member(cmd, "prompt");
             if value::is_array(parts) {
                 let blocks = value::encode(parts);
-                if !run_prompt_turn(slot, peer, session_id[..], blocks[..], req_id, auto_approve, cmd_ch, false) { break; }
+                let roots = json::member(cmd, "additionalDirectories");
+                let granted = if value::is_array(roots) { value::encode(roots) } else { str("") };
+                if !run_prompt_turn(slot, peer, session_id[..], blocks[..], req_id, auto_approve, cmd_ch, false, 0, granted[..]) { break; }
             }
         } else if op == "set_option" {
             let oid = value::text(cmd, "optionId");
@@ -966,5 +979,5 @@ thread_fn session_worker(launch: Launch) {
     }
     drive_initialized_peer(peer, launch.slot, launch.cwd[..], launch.session_id[..], launch.new_session,
         launch.model[..], if launch.mode.len > 0 { launch.mode[..] } else { "yolo" },
-        launch.prompt[..], launch.resume_interrupted, launch.cmd_ch, launch.ready_ch, launch.servers[..]);
+        launch.prompt[..], launch.resume_interrupted, launch.cmd_ch, launch.ready_ch, launch.directories[..], launch.servers[..]);
 }

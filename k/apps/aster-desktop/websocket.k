@@ -1614,6 +1614,19 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
                 return;
             }
         }
+        let roots = json::member(params, "additionalDirectories");
+        var directories: u8[>..] = [];
+        if roots {
+            if requested_agent != "aster" || hub.clients[cidx].lan || !value::is_array(roots) {
+                reply_rpc_error(sock, id[..], "bad_request", "Directory grants require a local Aster chat");
+                return;
+            }
+            value::write(directories, roots);
+            if directories.len > 65536 {
+                reply_rpc_error(sock, id[..], "bad_request", "Directory list is too large");
+                return;
+            }
+        }
         let candidate = value::text(params, "codexCandidate");
         if json::member(params, "codexCandidate") {
             if hub.clients[cidx].lan || requested_agent != "codex" || candidate.len == 0 ||
@@ -1634,6 +1647,8 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
             }
             let command = if requested_agent == "claude" || requested_agent == "codex" {
                 str("{\"op\":\"send\",\"text\":", value::quoted(text)[..], "}")
+            } else if directories.len > 0 {
+                str("{\"op\":\"send\",\"prompt\":", blocks[..], ",\"additionalDirectories\":", directories[..], "}")
             } else { str("{\"op\":\"send\",\"prompt\":", blocks[..], "}") };
             if channel::try_send(hub.threads[lidx].cmd_ch, command[..]) != 1 {
                 send_text(sock, str("{\"id\":", id[..], ",\"error\":{\"code\":\"busy\",\"message\":\"Unable to queue message\"}}"));
@@ -1684,7 +1699,7 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
                 }
                 let tmodel = if lidx >= 0 { str(hub.threads[lidx].model[..]) } else { str("") };
                 let tmode = if lidx >= 0 { str(hub.threads[lidx].mode[..]) } else { str("yolo") };
-                let claimed = requested_agent == "aster" && claim_standby(hub, slot, base[..], native, false, tmodel[..], tmode[..], blocks[..], false, true,
+                let claimed = requested_agent == "aster" && directories.len == 0 && claim_standby(hub, slot, base[..], native, false, tmodel[..], tmode[..], blocks[..], false, true,
                     workspace, state, product, cmd_ch, ready_ch, worker);
                 if !claimed { ready_ch = channel::open_bytes(1, 512); }
                 if !claimed && requested_agent == "aster" {
@@ -1699,6 +1714,7 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
                         model: tmodel[..],
                         mode: tmode[..],
                         prompt: blocks[..],
+                        directories: directories[..],
                         product: product,
                         cmd_ch: cmd_ch,
                         ready_ch: ready_ch,
