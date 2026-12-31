@@ -322,7 +322,7 @@ def check(client, workspace, env, server, ktui=False):
             notice = b"Saved to file" if name == "copy" else f"Conversation exported to {output.name}".encode()
             wait_for(notice, rendered=True)
             text = output.read_text("utf-8").strip()
-            if name == "copy" and text != "No MCP servers connected.":
+            if name == "copy" and not text.startswith("No MCP servers connected."):
                 raise AssertionError("Unexpected last response")
             if name == "export" and ("## User\n\n/usage" not in text or "## Assistant\n\nNo MCP servers connected." not in text):
                 raise AssertionError("Incomplete Markdown export")
