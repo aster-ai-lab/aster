@@ -149,3 +149,13 @@ fn test_discovery_defaults_are_not_overrides() {
     assert(!config::set_effort(choice, "other") && choice[..] == "none");
     assert(config::set_effort(choice, "default") && choice.len == 0 && ctrl.preferred[..] == "high");
 }
+
+fn test_inside_matches_windows_drive_case_and_separators() {
+    assert(tools::inside("D:\\Projects\\Data", "D:\\Projects\\Data"));
+    assert(tools::inside("D:\\Projects\\Data", "d:\\Projects\\Data\\file.txt"));
+    assert(tools::inside("D:\\Projects\\Data", "D:/Projects/Data/sub/file.txt"));
+    assert(tools::inside("D:\\Projects\\Data", "d:/Projects/Data"));
+    assert(!tools::inside("C:\\Users\\dev\\ws", "D:\\Projects\\Data\\file.txt"));
+    assert(!tools::inside("D:\\Projects\\Data", "D:\\Projects\\Data2\\file.txt"));
+    assert(!tools::inside("/Users/dev/ws", "/users/dev/ws/file.txt"));
+}

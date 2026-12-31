@@ -65,9 +65,10 @@ fn resolve(workspace: const u8[:], requested: const u8[:], create: bool, target:
     if requested.len == 0 || requested.len > 4096 || !config::clean(requested) { return false; }
     var relative = requested;
     if path::is_abs(requested) {
-        if requested == workspace { relative = requested[..0]; }
-        else if starts_with(requested, workspace) && requested.len > workspace.len && path::is_sep(requested[workspace.len]) {
-            relative = requested[workspace.len + 1..];
+        if requested.len == workspace.len && same_prefix(workspace, requested) { relative = requested[..0]; }
+        else if requested.len > workspace.len && same_prefix(workspace, requested) &&
+                (path::is_sep(workspace[workspace.len - 1]) || path::is_sep(requested[workspace.len])) {
+            relative = requested[if path::is_sep(workspace[workspace.len - 1]) { workspace.len } else { workspace.len + 1 }..];
         } else { return false; }
     }
     var normalized: u8[>..] = [];
@@ -80,7 +81,7 @@ fn resolve(workspace: const u8[:], requested: const u8[:], create: bool, target:
     for part, i in parts {
         if part.len == 0 || part == "." { continue; }
         if !safe_component(part) { return false; }
-        if !ends_with(target[..], "/") { target.push('/'); }
+        if !ends_with(target[..], "/") && !ends_with(target[..], "\\") { target.push('/'); }
         target.append(part);
         var kind = stat_kind(target, false);
         if kind == 3 && local_links && !create {
@@ -105,9 +106,32 @@ fn resolve(workspace: const u8[:], requested: const u8[:], create: bool, target:
     return true;
 }
 
+fn lower_ascii(ch: u8) -> u8 {
+    return if ch >= 'A' && ch <= 'Z' { ch + 32 } else { ch };
+}
+
+fn same_prefix(root: const u8[:], file: const u8[:]) -> bool {
+    if file.len < root.len { return false; }
+    let drive = root.len >= 2 && root[1] == ':' && file.len >= 2 && file[1] == ':' &&
+        ((root[0] >= 'A' && root[0] <= 'Z') || (root[0] >= 'a' && root[0] <= 'z')) &&
+        ((file[0] >= 'A' && file[0] <= 'Z') || (file[0] >= 'a' && file[0] <= 'z'));
+    for i in root.len {
+        let a = root[i];
+        let b = file[i];
+        if i == 0 && drive {
+            if lower_ascii(a) != lower_ascii(b) { return false; }
+        } else if path::is_sep(a) && path::is_sep(b) {
+            continue;
+        } else if a != b {
+            return false;
+        }
+    }
+    return true;
+}
+
 fn inside(workspace: const u8[:], file: const u8[:]) -> bool {
-    return file[..] == workspace[..] ||
-        (workspace.len > 0 && file.len > workspace.len && starts_with(file, workspace) &&
+    return (file.len == workspace.len && same_prefix(workspace, file)) ||
+        (workspace.len > 0 && file.len > workspace.len && same_prefix(workspace, file) &&
          (path::is_sep(workspace[workspace.len - 1]) || path::is_sep(file[workspace.len])));
 }
 
