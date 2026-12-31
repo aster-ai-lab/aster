@@ -4,8 +4,55 @@ namespace desktopharness;
 import std;
 import os;
 import path;
+import json;
+import aster_core.store_files;
 import aster_core.config;
 import aster_core.value;
+
+// Only locally validated model selections are replayed. Old settings records
+// may contain arbitrary command-line arguments and must never be launched.
+fn startup_model(state: const u8[:], model: u8[>..]&) -> bool {
+    let file = config::join_path(state, "desktop-settings.jsonl");
+    if stat_kind(file, false) == 0 { return true; }
+    var raw: u8[>..] = [];
+    if !store::read_bounded(file, 1048576, raw) { return false; }
+    for line in split(raw, '\n') {
+        if line.len == 0 { continue; }
+        var nodes: json::Node[>..] = [];
+        var decoded: u8[>..] = [];
+        let record, err = json::parse(line, nodes, decoded);
+        if err.len > 0 { return false; }
+        if !value::flag(record, "startupModelV1") { continue; }
+        let patch = json::member(json::member(record, "params"), "patch");
+        if !model_patch(patch, model) { return false; }
+    }
+    return true;
+}
+
+fn model_patch(patch: json::Node?, model: u8[>..]&) -> bool {
+    let args = json::member(json::member(json::member(patch, "agents"), "aster"), "extraArgs");
+    if !args || !value::is_array(args) { return false; }
+    model.clear();
+    var count = 0;
+    json::each(args) { item =>
+        let arg, ok = json::as_string(item);
+        if !ok { return false; }
+        count++;
+        if count == 1 {
+            if arg != "--model" { return false; }
+        } else {
+            if count != 2 || !valid_model_option(arg) { return false; }
+            model.append(arg);
+        }
+    }
+    return count == 0 || count == 2;
+}
+
+fn valid_model_option(arg: const u8[:]) -> bool {
+    let separator = find(arg, "/");
+    return separator > 0 && separator + 1 < arg.len && arg.len <= 1281 &&
+           arg[0] != '-' && config::clean(arg);
+}
 
 fn windows() -> bool {
     var platform: u8[>..] = [];

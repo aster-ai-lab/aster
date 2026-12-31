@@ -525,11 +525,9 @@ fn spawn_acp_peer(cwd: const u8[:], state: const u8[:], product: const u8[:], mo
     if auto_approve { argv.append("--always-approve\0"); }
     else { argv.append("--no-always-approve\0"); }
     if config::env_flag("ASTER_STRICT_ISOLATION") { argv.append("--strict-isolation\0"); }
-    if model.len > 0 {
-        argv.append("--model\0");
-        argv.append(model);
-        argv.push(0);
-    }
+    var selected = str(model);
+    if model.len == 0 && !desktopharness::startup_model(state, selected) { return false; }
+    if selected.len > 0 { format(argv, "--model\0", selected[..], "\0"); }
     var towork_acl: u8[>..] = [];
     if product == "ToWork" && env("TOWORK_ACL", towork_acl) && stat_kind(towork_acl, true) == 1 {
         argv.append("--config\0");

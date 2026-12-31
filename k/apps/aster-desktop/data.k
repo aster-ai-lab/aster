@@ -597,7 +597,12 @@ fn search_threads(cwd: const u8[:], state: const u8[:], query: const u8[:], out:
 }
 
 // Dynamic model & permission mode catalog loaded directly from K aster_core.config + accounts!
-fn agent_options(cwd: const u8[:], state: const u8[:], product: const u8[:], out: u8[>..]&, active_mode: const u8[:] = "yolo") -> u8[>..] {
+struct CatalogIssue {
+    code: u8[] = "invalid_config",
+    message: u8[>..] = [],
+}
+
+fn agent_options(cwd: const u8[:], state: const u8[:], product: const u8[:], out: u8[>..]&, active_mode: const u8[:] = "yolo") -> CatalogIssue {
     var cat = config::Catalog { desktop: true, .. };
     if config::env_flag("ASTER_STRICT_ISOLATION") { config::enable_strict_isolation(cat); }
     var overlays: u8[][>..] = [];
@@ -611,10 +616,35 @@ fn agent_options(cwd: const u8[:], state: const u8[:], product: const u8[:], out
     if cat.error.len > 0 {
         // Reading saved threads must remain possible without a usable catalogue.
         out.append("{\"options\":[],\"commands\":[],\"needsSession\":false}");
-        return copy(cat.error);
+        return CatalogIssue { message: copy(cat.error), .. };
     }
     accounts::load(cat);
-    config::select_default(cat);
+    var selected: u8[>..] = [];
+    if !desktopharness::startup_model(state, selected) {
+        out.append("{\"options\":[],\"commands\":[],\"needsSession\":false}");
+        return CatalogIssue { message: str("Cannot read Desktop startup model"), .. };
+    }
+    if selected.len > 0 {
+        cat.current = config::lookup(cat, selected);
+        if cat.current < 0 {
+            out.append("{\"options\":[],\"commands\":[],\"needsSession\":false}");
+            return CatalogIssue { message: str("Desktop startup model is unavailable: ", selected[..]), .. };
+        }
+    } else {
+        config::select_default(cat);
+        if cat.preferred.len > 0 && config::lookup(cat, cat.preferred) < 0 {
+            var declared = false;
+            for i in cat.models.len {
+                if config::model_id(cat, i)[..] == cat.preferred[..] { declared = true; break; }
+            }
+            var pinned: u8[>..] = [];
+            if !declared && (!env("ASTER_DEFAULT_MODEL", pinned) || pinned.len == 0) {
+                out.append("{\"options\":[],\"commands\":[],\"needsSession\":false}");
+                return CatalogIssue { code: "missing_default_model",
+                    message: str("default_model is not declared: ", cat.preferred[..]) };
+            }
+        }
+    }
 
     var current_model: u8[>..] = [];
     if cat.current >= 0 && cat.current < cat.models.len {
@@ -656,7 +686,7 @@ fn agent_options(cwd: const u8[:], state: const u8[:], product: const u8[:], out
     out.append("{\"name\":\"status\",\"description\":\"Show current session status\",\"inputHint\":null},");
     out.append("{\"name\":\"help\",\"description\":\"Show available commands\",\"inputHint\":null}");
     out.append("],\"needsSession\":false}");
-    return copy(cat.error);
+    return CatalogIssue { .. };
 }
 
 struct Notifications {
@@ -738,7 +768,7 @@ fn read_settings_patches(state: const u8[:], idle: i64&, close: bool&, timeout: 
     }
 }
 
-fn settings_get(state: const u8[:], out: u8[>..]&) {
+fn settings_get(state: const u8[:], out: u8[>..]&, local: bool) {
     var idle: i64 = 30;
     var close = true;
     var timeout: i64 = 1800;
@@ -749,7 +779,13 @@ fn settings_get(state: const u8[:], out: u8[>..]&) {
     var auto_title = false;
     read_settings_patches(state, idle, close, timeout, port, resume, editor, notifications, auto_title);
     let editor_json: u8[>..] = if editor.len > 0 { value::quoted(editor)[..] } else { str("null") };
-    out.append(str("{\"agents\":{},\"customAcpAgents\":[],\"idleReleaseMinutes\":", idle,
+    out.append("{\"agents\":{");
+    var selected: u8[>..] = [];
+    if local && desktopharness::startup_model(state, selected) && selected.len > 0 {
+        format(out, "\"aster\":{\"enabled\":true,\"binaryPath\":null,\"extraArgs\":[\"--model\",",
+            value::quoted(selected)[..], "],\"env\":{}}");
+    }
+    out.append(str("},\"customAcpAgents\":[],\"idleReleaseMinutes\":", idle,
         ",\"closeToTray\":", close, ",\"confirmationTimeoutSecs\":", timeout, ",\"port\":", port,
         ",\"remoteResume\":", resume, ",\"externalEditor\":", editor_json[..],
         ",\"notificationsEnabled\":", notifications.mode[..] != "off",
@@ -761,7 +797,7 @@ fn settings_get(state: const u8[:], out: u8[>..]&) {
         "}"));
 }
 
-fn settings_update(payload: const u8[:], state: const u8[:], out: u8[>..]&) -> bool {
+fn settings_update(payload: const u8[:], state: const u8[:], out: u8[>..]&, local: bool) -> bool {
     var nodes: json::Node[>..] = [];
     var decoded: u8[>..] = [];
     let request, issue = json::parse(payload, nodes, decoded);
@@ -772,8 +808,15 @@ fn settings_update(payload: const u8[:], state: const u8[:], out: u8[>..]&) -> b
     if !patch_notifications(notifications, patch) { return false; }
     if !store::private_dir(state) { return false; }
     let file = config::join_path(state, "desktop-settings.jsonl");
-    if !append_file(file, str(payload, "\n")) || !sync_file(file) { return false; }
-    settings_get(state, out);
+    let aster = json::member(json::member(patch, "agents"), "aster");
+    let model_patch = json::member(aster, "extraArgs");
+    var selected: u8[>..] = [];
+    if model_patch && (!local || !desktopharness::model_patch(patch, selected)) { return false; }
+    var raw: u8[>..] = [];
+    if stat_kind(file, false) != 0 && !store::read_bounded(file, 1048576, raw) { return false; }
+    format(raw, "{\"startupModelV1\":", model_patch != null, ",\"params\":{\"patch\":", value::encode(patch)[..], "}}\n");
+    if raw.len > 1048576 || !store::write_private(file, raw) { return false; }
+    settings_get(state, out, local);
     return true;
 }
 
@@ -1208,16 +1251,23 @@ fn git_worktrees(cwd_raw: const u8[:], workspace: const u8[:], out: u8[>..]&) {
     format(out, "{\"isRepo\":true,\"mainRoot\":", root_json[..], ",\"worktrees\":[", entries[..], "]}");
 }
 
+fn catalog_config(argv: u8[>..]&, product: const u8[:]) {
+    var file: u8[>..] = [];
+    if !env("ASTER_CONFIG", file) && product == "ToWork" { env("TOWORK_ACL", file); }
+    if file.len == 0 {
+        let home = config::home();
+        if home.len > 0 { file = config::join_path(home, ".aster/config.acl"); }
+    }
+    if file.len > 0 { argv.append("--config\0"); argv.append(file[..]); argv.push(0); }
+    argv.push(0);
+}
+
 fn provider_file_action(params: json::Node?, cwd: const u8[:], product: const u8[:], out: u8[>..]&) -> bool {
     var binary: u8[>..] = [];
     if !desktopacp::find_acp_binary(binary) { return false; }
     let encoded = value::encode(params);
     var argv = str(binary[..], "\0--desktop-catalog\0--provider-file\0", encoded[..], "\0");
-    var towork_acl: u8[>..] = [];
-    if product == "ToWork" && env("TOWORK_ACL", towork_acl) && stat_kind(towork_acl, true) == 1 {
-        argv.append("--config\0"); argv.append(towork_acl[..]); argv.push(0);
-    }
-    argv.push(0);
+    catalog_config(argv, product);
     var stdout: u8[>..] = [];
     var stderr: u8[>..] = [];
     let code = process::run(argv[..], cwd, " ", 10000, 1048576, sync::cancel_token_none(), stdout, stderr);
@@ -1230,16 +1280,19 @@ fn providers_native(cwd: const u8[:], product: const u8[:], out: u8[>..]&) -> bo
     var binary: u8[>..] = [];
     if !desktopacp::find_acp_binary(binary) { out.append("[]"); return true; }
     var argv = str(binary[..], "\0--desktop-catalog\0--list-provider-settings\0");
-    var towork_acl: u8[>..] = [];
-    if product == "ToWork" && env("TOWORK_ACL", towork_acl) && stat_kind(towork_acl, true) == 1 {
-        argv.append("--config\0"); argv.append(towork_acl[..]); argv.push(0);
-    }
-    argv.push(0);
+    catalog_config(argv, product);
     var stdout: u8[>..] = [];
     var stderr: u8[>..] = [];
     let code = process::run(argv[..], cwd, " ", 10000, 1048576, sync::cancel_token_none(), stdout, stderr);
     if code != 0 || stdout.len == 0 { out.append("[]"); return true; }
-    out.append(trim(stdout));
+    out.push('[');
+    for line in split(stdout, '\n') {
+        let entry = trim(line);
+        if entry.len == 0 { continue; }
+        if out.len > 1 { out.push(','); }
+        out.append(entry);
+    }
+    out.push(']');
     return true;
 }
 

@@ -96,6 +96,38 @@ class Connections(ProviderCase):
         self.assertEqual(self.model.requests[-1]["model"], "sample-model")
         self.assertIn("provider.readKey", self.calls)
 
+    def test_missing_file_default_requires_explicit_model_repair(self):
+        path = Path(self.env["ASTER_CONFIG"])
+        original = ('default_model="local/removed"\nproviders "local" { api_key="mock" '
+                    f'base_url="{self.endpoint}" models "first" {{}} models "second" {{}} }}\n')
+        path.write_text(original, encoding="utf-8")
+        rejected = self.request("agents.options", agentId="aster")
+        self.assertEqual(rejected["error"]["code"], "missing_default_model")
+        self.assertIn("local/removed", rejected["error"]["message"])
+        native = self.rpc("providers.native")
+        self.assertEqual([(p["id"], p["models"]) for p in native], [("local", ["first", "second"])])
+        report = self.rpc("providers.file", action="inspect")
+        self.assertEqual(Path(report["path"]), path)
+        self.assertEqual(report["entries"][0]["models"], ["first", "second"])
+        for invalid in (["--model"], ["--model", "second"], ["--config", "other.acl"]):
+            patch = {"agents": {"aster": {"extraArgs": invalid}}}
+            self.assertIn("error", self.request("settings.update", patch=patch))
+        args = ["--model", "local/second"]
+        patch = {"agents": {"aster": {"enabled": True, "extraArgs": args}}}
+        self.rpc("settings.update", patch=patch)
+        self.connect()
+        settings = self.rpc("settings.get")
+        self.assertEqual(settings["agents"]["aster"]["extraArgs"], args)
+        options = self.rpc("agents.options", agentId="aster")["options"]
+        model = next(o for o in options if o["id"] == "model")
+        self.assertEqual(model["currentValue"], "local/second")
+        self.send("After repair")
+        self.assertEqual(self.model.requests[-1]["model"], "second")
+        self.rpc("settings.update", patch={"agents": {"aster": {"extraArgs": []}}})
+        reset = self.request("agents.options", agentId="aster")
+        self.assertEqual(reset["error"]["code"], "missing_default_model")
+        self.assertEqual(path.read_text(encoding="utf-8"), original)
+
     def test_provider_probe_reports_only_models_or_stable_status(self):
         class Catalog(replay.Model):
             def do_GET(self):

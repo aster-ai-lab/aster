@@ -882,8 +882,8 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
         let base = if req_cwd.len > 0 { req_cwd } else { workspace };
         var out: u8[>..] = [];
         let issue = desktopdata::agent_options(base, state, product, out);
-        if issue.len > 0 {
-            reply_rpc_error(sock, id[..], "invalid_config", issue[..]);
+        if issue.message.len > 0 {
+            reply_rpc_error(sock, id[..], issue.code, issue.message[..]);
             return;
         }
         send_text(sock, str("{\"id\":", id[..], ",\"result\":", out[..], "}"));
@@ -1860,13 +1860,18 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
     }
     if method == "settings.get" {
         var out: u8[>..] = [];
-        desktopdata::settings_get(state, out);
+        desktopdata::settings_get(state, out, !hub.clients[cidx].lan);
         send_text(sock, str("{\"id\":", id[..], ",\"result\":", out[..], "}"));
         return;
     }
     if method == "settings.update" {
         var out: u8[>..] = [];
-        if desktopdata::settings_update(payload, state, out) {
+        if desktopdata::settings_update(payload, state, out, !hub.clients[cidx].lan) {
+            let agents = json::member(json::member(params, "patch"), "agents");
+            if json::member(json::member(agents, "aster"), "extraArgs") {
+                release_workers(hub, agents, false, "aster");
+                invalidate_standby(hub, workspace, state, product);
+            }
             send_text(sock, str("{\"id\":", id[..], ",\"result\":", out[..], "}"));
         } else {
             send_text(sock, str("{\"id\":", id[..], ",\"error\":{\"code\":\"bad_request\",\"message\":\"Invalid K settings patch\"}}"));
