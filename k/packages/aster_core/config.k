@@ -69,6 +69,23 @@ struct Model {
     text_only: bool = false,
 }
 
+enum ImportIssue { None, Credentials, Client, Models, Version, Conflict, Disabled }
+
+struct ImportFailure {
+    source: u8[..16] = "",
+    issue: ImportIssue,
+}
+
+fn import_code(issue: ImportIssue) -> const u8[:] {
+    if issue == .Credentials { return "credentials_unavailable"; }
+    if issue == .Client { return "client_unavailable"; }
+    if issue == .Models { return "models_unavailable"; }
+    if issue == .Version { return "version_unavailable"; }
+    if issue == .Conflict { return "provider_conflict"; }
+    if issue == .Disabled { return "disabled"; }
+    return "";
+}
+
 struct Imports {
     cursor: bool = false,
     grok: bool = false,
@@ -145,6 +162,7 @@ struct MemoryOptions {
 root struct Catalog {
     headless: Headless = Headless { .. },
     imports: Imports = Imports { .. },
+    import_failures: ImportFailure[>..] = [],
     suites: contract::Suite[>..] = [],
     connectors: connector::Declaration[>..] = [],
     providers: Provider[>..] = [],
@@ -663,9 +681,18 @@ fn state(cat: const Catalog&, selected: i64, effort: const u8[:] = "") -> u8[>..
             if source.len > 0 { source } else { "configured" }, host);
         result.push('}');
     }
-    if cat.strict_isolation {
-        result.append("],\"accountImportPolicy\":\"isolated\"}");
-    } else { result.append("]}"); }
+    result.push(']');
+    if cat.strict_isolation { result.append(",\"accountImportPolicy\":\"isolated\""); }
+    else if !cat.deny_imports && cat.import_failures.len > 0 {
+        result.append(",\"accountImportErrors\":{");
+        for failure, i in cat.import_failures {
+            if i > 0 { result.push(','); }
+            json::format_key(result, failure.source);
+            json::format_string(result, import_code(failure.issue));
+        }
+        result.push('}');
+    }
+    result.push('}');
     return result;
 }
 

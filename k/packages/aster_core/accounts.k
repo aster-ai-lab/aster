@@ -5,6 +5,7 @@ import std;
 import os;
 import path;
 import sync;
+import crypto;
 import base64;
 import json;
 import time;
@@ -71,54 +72,135 @@ fn current(token: const u8[:]) -> bool {
     return err.len == 0 && value::number(data, "exp") > time::now_unix();
 }
 
-fn codex(cat: config::Catalog&) {
+fn codex(cat: config::Catalog&, state: const u8[:], pinned: const u8[:]) -> config::ImportIssue {
     let dir = home_dir("ASTERX_HOME", "CODEX_HOME", ".codex");
-    if !path::is_abs(dir) { return; }
+    if !path::is_abs(dir) { return .Credentials; }
     var raw: u8[>..] = [];
-    if !store::read_bounded(config::join_path(dir, "auth.json"), 262144, raw) { return; }
+    if !store::read_bounded(config::join_path(dir, "auth.json"), 262144, raw) { return .Credentials; }
     var nodes: json::Node[>..] = [];
     var buf: u8[>..] = [];
     let login, error = json::parse(raw, nodes, buf);
-    if error.len > 0 { return; }
+    if error.len > 0 { return .Credentials; }
     let tokens = json::member(login, "tokens");
     let access = value::text(tokens, "access_token");
     let id = value::text(tokens, "account_id");
-    if id.len == 0 || id.len > 1024 || !config::clean(id) || !current(access) { return; }
+    if id.len == 0 || id.len > 1024 || !config::clean(id) || !current(access) { return .Credentials; }
     var bytes: u8[>..] = [];
-    if !store::read_bounded(config::join_path(dir, "models_cache.json"), 1048576, bytes) { return; }
+    if !store::read_bounded(config::join_path(dir, "models_cache.json"), 1048576, bytes) { return .Models; }
     var doc: json::Node[>..] = [];
     var decoded: u8[>..] = [];
     let cache, err = json::parse(bytes, doc, decoded);
-    if err.len > 0 { return; }
+    if err.len > 0 { return .Models; }
     let entries = json::member(cache, "models");
-    guard entries else { return; }
-    if !value::is_array(entries) { return; }
+    guard entries else { return .Models; }
+    if !value::is_array(entries) { return .Models; }
+    let version = value::text(cache, "client_version");
+    var pin: u8[>..] = [];
+    if pinned.len > 0 { pin.append(pinned); } else { env("ASTER_CODEX_MODEL_VERSION", pin); }
+    var selected: u8[>..] = [];
+    if codex_release(version) >= 0 {
+        var root = str(state);
+        if root.len == 0 { root = home_dir("ASTER_HOME", "", ".aster"); }
+        let folder = config::join_path(root, "codex-models");
+        if path::is_abs(root) && store::private_dir(root) && store::private_dir(folder) {
+            var scope: u8[>..] = [];
+            crypto::sha256_hex(str(dir, "\0", id, "\0", value::text(cache, "identity")), scope);
+            codex_snapshot(folder, scope, version, entries, pin, selected);
+        }
+    }
+    if selected.len == 0 && pin.len > 0 && pin[..] != version { return .Version; }
+    if selected.len > 0 {
+        var saved: json::Node[>..] = [];
+        var strings: u8[>..] = [];
+        let models, issue = json::parse(selected, saved, strings);
+        if issue.len > 0 || !models || !value::is_array(models) { return .Models; }
+        return codex_models(cat, access, id, models);
+    } else { return codex_models(cat, access, id, entries); }
+}
+
+fn codex_models(cat: config::Catalog&, access: const u8[:], id: const u8[:], entries: json::Node&) -> config::ImportIssue {
     let p = provider(cat, "codex", "https://chatgpt.com/backend-api/codex", access, "codex");
-    if p < 0 { return; }
+    if p < 0 { return .Conflict; }
+    let start = cat.models.len;
     let headers = str("chatgpt-account-id: ", id, "\r\n");
     json::each(entries) { item =>
         if supported(item) {
             add(cat, p, trim(value::text(item, "slug")), trim(value::text(item, "display_name")), headers, value::number(item, "context_window"));
         }
     }
+    if cat.models.len == start { cat.providers.pop(); return .Models; }
+    return .None;
 }
 
-fn grok(cat: config::Catalog&) {
+// Compare only the numeric release. Builds of the same release keep their
+// exact cache keys and follow the latest refresh unless explicitly pinned.
+fn codex_release(version: const u8[:]) -> i64 {
+    if version.len == 0 || version.len > 128 || !config::clean(version) { return -1; }
+    let core, _, _ = split_once(version, '-');
+    var rank: i64 = 0;
+    var count = 0;
+    for part in split(core, '.') {
+        if count >= 3 || part.len == 0 || part.len > 6 { return -1; }
+        for c in part { if c < '0' || c > '9' { return -1; } }
+        let n, ok = parse_int(part);
+        if !ok { return -1; }
+        rank = rank * 1000000 + n;
+        count++;
+    }
+    return if count == 3 { rank } else { -1 };
+}
+
+fn codex_file(folder: const u8[:], scope: const u8[:], version: const u8[:]) -> u8[>..] {
+    var key: u8[>..] = [];
+    crypto::sha256_hex(str(scope, "\0", version), key);
+    return config::join_path(folder, str(key, ".json"));
+}
+
+fn codex_snapshot(folder: const u8[:], scope: const u8[:], version: const u8[:], entries: json::Node&,
+                   pin: const u8[:], selected: u8[>..]&) {
+    var projection = str("[");
+    json::each(entries) { item =>
+        if supported(item) {
+            if projection.len > 1 { projection.push(','); }
+            format(projection, "{\"slug\":", value::quoted(value::text(item, "slug"))[..],
+                ",\"display_name\":", value::quoted(value::text(item, "display_name"))[..],
+                ",\"context_window\":", value::number(item, "context_window"), "}");
+            if projection.len >= 1048576 { return; }
+        }
+    }
+    projection.push(']');
+    let file = codex_file(folder, scope, version);
+    var previous: u8[>..] = [];
+    let same = store::read_bounded(file, 1048576, previous) && previous[..] == projection[..];
+    let pointer = config::join_path(folder, str(scope, ".version"));
+    var newest: u8[>..] = [];
+    store::read_bounded(pointer, 128, newest);
+    if codex_release(version) >= codex_release(newest) && newest[..] != version {
+        if same || store::write_private_fast(file, projection) { store::write_private_fast(pointer, version); }
+        newest = str(version);
+    } else if !same { store::write_private_fast(file, projection); }
+    let wanted = if pin.len > 0 { pin } else { newest[..] };
+    if wanted != version && codex_release(wanted) >= 0 {
+        if !store::read_bounded(codex_file(folder, scope, wanted), 1048576, selected) { selected.clear(); }
+    }
+}
+
+fn grok(cat: config::Catalog&) -> config::ImportIssue {
     let dir = home_dir("ASTER_GROK_HOME", "GROK_HOME", ".grok");
-    if !path::is_abs(dir) { return; }
+    if !path::is_abs(dir) { return .Credentials; }
     var raw: u8[>..] = [];
-    if !store::read_bounded(config::join_path(dir, "auth.json"), 262144, raw) { return; }
+    if !store::read_bounded(config::join_path(dir, "auth.json"), 262144, raw) { return .Credentials; }
     var nodes: json::Node[>..] = [];
     var buf: u8[>..] = [];
     let login, error = json::parse(raw, nodes, buf);
-    if error.len > 0 { return; }
+    if error.len > 0 { return .Credentials; }
     let entry = json::member(login, "default");
     let key = trim(value::text(entry, "key"));
     let expiry = value::text(entry, "expires_at");
     var seconds = 0;
-    if expiry.len > 0 && (!time::parse_rfc3339(expiry, seconds) || seconds <= time::now_unix()) { return; }
+    if expiry.len > 0 && (!time::parse_rfc3339(expiry, seconds) || seconds <= time::now_unix()) { return .Credentials; }
     let p = provider(cat, "grok", "https://cli-chat-proxy.grok.com/v1", key, "openai");
-    if p < 0 { return; }
+    if p < 0 { return .Conflict; }
     let start = cat.models.len;
     var bytes: u8[>..] = [];
     store::read_bounded(config::join_path(dir, "models_cache.json"), 4194304, bytes);
@@ -137,16 +219,18 @@ fn grok(cat: config::Catalog&) {
         }
     }
     if cat.models.len == start { add(cat, p, "grok-4", "grok-4", headers, 0); }
+    return .None;
 }
 
-fn cursor_models(dir: const u8[:], bytes: u8[>..]&) -> bool {
+fn cursor_models(dir: const u8[:], bytes: u8[>..]&) -> config::ImportIssue {
     var file: u8[>..] = [];
     if env("ASTER_CURSOR_MODELS_FILE", file) {
-        return path::is_abs(file) && store::read_bounded(file, 1048576, bytes);
+        if path::is_abs(file) && store::read_bounded(file, 1048576, bytes) { return .None; }
+        return .Models;
     }
     var search: u8[>..] = [];
     var host: u8[>..] = [];
-    if !host_os(host) || !env("PATH", search) { return false; }
+    if !host_os(host) || !env("PATH", search) { return .Client; }
     let windows = host[..] == "windows";
     for part in split(search[..], if windows { ';' } else { ':' }) {
         if !path::is_abs(part) { continue; }
@@ -154,35 +238,38 @@ fn cursor_models(dir: const u8[:], bytes: u8[>..]&) -> bool {
         if stat_kind(binary, true) != 1 { continue; }
         let argv = str(binary[..], "\0models\0\0");
         var err: u8[>..] = [];
-        return process::run(argv, dir, "\n", 5000, 1048576, sync::cancel_token_none(), bytes, err) == 0;
+        if process::run(argv, dir, "\n", 5000, 1048576, sync::cancel_token_none(), bytes, err) == 0 { return .None; }
+        return .Models;
     }
-    return false;
+    return .Client;
 }
 
-fn cursor(cat: config::Catalog&) {
+fn cursor(cat: config::Catalog&) -> config::ImportIssue {
     let dir = home_dir("ASTER_CURSOR_HOME", "", ".cursor");
     var file: u8[>..] = [];
     var token: u8[>..] = [];
     if !path::is_abs(dir) || !env("ASTER_CURSOR_TOKEN_FILE", file) || !path::is_abs(file) ||
-        !store::read_bounded(file, 16384, token) || trim(token[..]).len == 0 { return; }
+        !store::read_bounded(file, 16384, token) || trim(token[..]).len == 0 { return .Credentials; }
     var raw: u8[>..] = [];
-    if !store::read_bounded(config::join_path(dir, "cli-config.json"), 1048576, raw) { return; }
+    if !store::read_bounded(config::join_path(dir, "cli-config.json"), 1048576, raw) { return .Credentials; }
     var doc: json::Node[>..] = [];
     var strings: u8[>..] = [];
     let login, error = json::parse(raw, doc, strings);
-    if error.len != 0 || !cursor_identity(login) || !cursor_usable(trim(token[..])) { return; }
+    if error.len != 0 || !cursor_identity(login) || !cursor_usable(trim(token[..])) { return .Credentials; }
     var data: u8[>..] = [];
-    if !cursor_models(dir, data) { return; }
+    let issue = cursor_models(dir, data);
+    if issue != .None { return issue; }
     var endpoint: u8[>..] = [];
     var version: u8[>..] = [];
     env("CURSOR_API_ENDPOINT", endpoint);
     env("ASTER_CURSOR_CLIENT_VERSION", version);
     let p = provider(cat, "cursor", cursor_origin(endpoint), trim(token[..]), "cursor");
-    if p < 0 { return; }
+    if p < 0 { return .Conflict; }
     cursor_options(login, version, cat.providers[p].headers);
     let before = cat.models.len;
     cursor_catalog(cat, p, data);
-    if before == cat.models.len { cat.providers.pop(); }
+    if before == cat.models.len { cat.providers.pop(); return .Models; }
+    return .None;
 }
 
 fn quark(cat: config::Catalog&, endpoint: const u8[:], prefer: bool) -> bool {
@@ -198,11 +285,28 @@ fn quark(cat: config::Catalog&, endpoint: const u8[:], prefer: bool) -> bool {
     return true;
 }
 
-fn load(cat: config::Catalog&) {
+fn report(cat: config::Catalog&, source: const u8[:], issue: config::ImportIssue) {
+    if issue == .None { return; }
+    var failure = config::ImportFailure { issue: issue, .. };
+    failure.source.append(source);
+    cat.import_failures.push(failure);
+}
+
+fn load(cat: config::Catalog&, state: const u8[:] = "", pinned: const u8[:] = "") {
+    cat.import_failures.clear();
     if cat.error.len > 0 || cat.deny_imports { return; }
-    if cat.imports.grok && !env_flag("ASTER_DISABLE_GROK_ACCOUNT") { grok(cat); }
-    if cat.imports.cursor && !env_flag("ASTER_DISABLE_CURSOR_ACCOUNT") { cursor(cat); }
-    if cat.imports.codex && !env_flag("ASTER_DISABLE_CODEX_ACCOUNT") { codex(cat); }
+    if cat.imports.grok {
+        let issue: config::ImportIssue = if env_flag("ASTER_DISABLE_GROK_ACCOUNT") { .Disabled } else { grok(cat) };
+        report(cat, "grok", issue);
+    }
+    if cat.imports.cursor {
+        let issue: config::ImportIssue = if env_flag("ASTER_DISABLE_CURSOR_ACCOUNT") { .Disabled } else { cursor(cat) };
+        report(cat, "cursor", issue);
+    }
+    if cat.imports.codex {
+        let issue: config::ImportIssue = if env_flag("ASTER_DISABLE_CODEX_ACCOUNT") { .Disabled } else { codex(cat, state, pinned) };
+        report(cat, "codex", issue);
+    }
     if cat.imports.quark && !env_flag("ASTER_DISABLE_QUARK_ACCOUNT") {
         var raw: u8[>..] = [];
         env("ASTER_QUARK_CDP_URL", raw);
