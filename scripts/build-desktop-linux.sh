@@ -166,7 +166,7 @@ PYTHON
     base=target/desktop-linux
     python3 scripts/build-desktop-host.py "linux-$arch" >/dev/null
     send_payload scripts/build-desktop-linux-debs.sh "target/desktop-acp/linux-$arch/aster-acp" \
-      "target/desktop-host/linux-$arch/aster-desktop-host" \
+      "target/desktop-host/linux-$arch/aster-desktop-host" "target/desktop-host/linux-$arch/kasr-desktop" \
       "$base/hosts/$target/release/Aster" "$base/work/$target/release/ToWork" \
       "$base/engine/$arch/desktop-$arch" "$base/engine/$arch/work-$arch" \
       apps/{desktop,work}/apps/web/dist \

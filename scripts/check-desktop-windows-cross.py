@@ -21,7 +21,7 @@ def executable(path, target):
     return data
 
 
-def check(target, repo, unpack, acp, engine, app):
+def check(target, repo, unpack, acp, engine, app, host):
     native = repo / "apps/desktop/src-tauri"
     config = json.loads((native / "tauri.conf.json").read_text(encoding="utf-8"))
     name = config["productName"]
@@ -38,7 +38,8 @@ def check(target, repo, unpack, acp, engine, app):
         expected = (value + "\0").encode("utf-16le")
         if not any(encoded + padding + expected in installed for padding in (b"", b"\0\0")):
             raise SystemExit(f"Invalid Windows {field} for {name}")
-    for member, source in [("aster-acp.exe", acp), ("asterdive.exe", engine)]:
+    for member, source in [("aster-acp.exe", acp), ("asterdive.exe", engine),
+                           ("aster-desktop-host.exe", host), ("kasr-desktop.exe", host.with_name("kasr-desktop.exe"))]:
         payload = executable(unpack / member, target)
         if payload != source.read_bytes():
             raise SystemExit(f"Installed {member} differs from source")

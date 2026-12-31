@@ -26,7 +26,8 @@ for product in desktop work; do
     # Intel cargo binaries lack the ad hoc signatures Tauri requires on nested executables.
     cp "$acp" "$engine/aster-acp"
     cp "$host" "$engine/aster-desktop-host"
-    for helper in aster-acp aster-desktop-host asterdive; do
+    cp "$(dirname "$host")/kasr-desktop" "$engine/kasr-desktop"
+    for helper in aster-acp aster-desktop-host kasr-desktop asterdive; do
       codesign --force --sign - "$engine/$helper"
     done
     pnpm --dir apps/web build
@@ -34,13 +35,14 @@ for product in desktop work; do
 import json, sys
 print(json.dumps({"bundle": {"macOS": {"files": {
     "MacOS/aster-acp": sys.argv[1], "MacOS/aster-desktop-host": sys.argv[2],
+    "MacOS/kasr-desktop": sys.argv[2].replace("aster-desktop-host", "kasr-desktop"),
     "MacOS/asterdive": sys.argv[3], "Resources/web": sys.argv[4]
 }}}}))
 PY
 )
     (cd apps/desktop && CI=true pnpm dlx @tauri-apps/cli@2.12.6 build --ci --target "$target" --bundles app --config "$config" -- --locked)
     contents="target/$target/release/bundle/macos/$app_name.app/Contents"
-    for exe in "$app_name" aster-acp aster-desktop-host asterdive; do
+    for exe in "$app_name" aster-acp aster-desktop-host kasr-desktop asterdive; do
       test "$(lipo -archs "$contents/MacOS/$exe")" = x86_64
     done
     test -s "$contents/Resources/web/index.html"

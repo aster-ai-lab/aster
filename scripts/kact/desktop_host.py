@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import base64
+import io
 import json
 import os
 from pathlib import Path
@@ -15,11 +17,13 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+import wave
 
 # Xcode's system Python on macOS can be older than the K build tooling.
 if sys.version_info < (3, 11):
     raise SystemExit("K Desktop Host builds require Python 3.11 or newer")
 
+from kasr import build_kasr
 from toolchain import ROOT, TARGET, install
 
 
@@ -38,6 +42,7 @@ def build() -> Path:
         probe = subprocess.check_output([str(candidate), "--build-id"], cwd=ROOT, text=True).strip()
         if probe != BUILD_ID:
             raise RuntimeError(f"unexpected K Desktop Host build id: {probe!r}")
+        build_kasr(compiler, TARGET, OUTPUT.parent)
         os.replace(candidate, OUTPUT)
     return OUTPUT
 
@@ -60,11 +65,11 @@ def smoke(binary: Path) -> None:
     environment["CLAUDE_CONFIG_DIR"] = claude_home
     environment["CODEX_HOME"] = codex_home
     write_native_history_fixtures(claude_home, codex_home)
-    web_root = ROOT / "apps/desktop/apps/web/dist"
+    web_root = ROOT / "apps" / ("work" if product == "ToWork" else "desktop") / "apps/web/dist"
     if (web_root / "index.html").is_file():
         environment["ASTER_WEB_ROOT"] = str(web_root)
     process = subprocess.Popen([str(binary), "--port", str(port)], cwd=ROOT, env=environment,
-                               stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+                               stdout=subprocess.DEVNULL)
     try:
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline:
@@ -90,12 +95,15 @@ def smoke(binary: Path) -> None:
                     with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=0.5) as response:
                         if b"<!doctype html" not in response.read(4096).lower():
                             raise RuntimeError("K static UI fallback failed")
-                websocket_smoke(port, token, product)
-                return
+                break
             except (OSError, urllib.error.URLError):
                 time.sleep(0.05)
-        detail = process.stderr.read().decode(errors="replace")
-        raise RuntimeError(f"K Desktop Host did not become ready: {detail}")
+        else:
+            code = process.poll()
+            detail = "startup timed out" if code is None else f"exit status {code}"
+            raise RuntimeError(f"K Desktop Host did not become ready: {detail}")
+        # Retrying the entire WebSocket sequence can repeat completed writes.
+        websocket_smoke(port, token, product)
     finally:
         process.terminate()
         try:
@@ -266,11 +274,29 @@ def websocket_smoke(port: int, token: str, product: str) -> None:
         }, separators=(",", ":")).encode())
         if not (options.get("result") or {}).get("needsSession"):
             raise RuntimeError(f"agents.options hid the session requirement: {options}")
-        voice = send_rpc(connection, mask, 42, b'{"id":42,"method":"voice.status","params":{}}')
-        if "supported" not in (voice.get("result") or {}):
-            raise RuntimeError(f"voice.status missing supported flag: {voice}")
+        for method in ("voice.status", "voice.install", "voice.uninstall", "voice.cleanup", "voice.warmup"):
+            request = json.dumps({"id": 42, "method": method, "params": {}}).encode()
+            if "error" not in send_rpc(connection, mask, 42, request):
+                raise RuntimeError(f"Retired voice method accepted: {method}")
+        with io.BytesIO() as buffer:
+            with wave.open(buffer, "wb") as audio:
+                audio.setparams((1, 2, 16000, 0, "NONE", "NONE"))
+                audio.writeframes(bytes(32000))
+            encoded = base64.b64encode(buffer.getvalue()).decode("ascii")
+        request = json.dumps({"id": 42, "method": "voice.transcribe", "params": {"audioBase64": encoded}}).encode()
+        connection.settimeout(30)
+        reply = send_rpc(connection, mask, 42, request).get("result", {})
+        if reply.get("text") != "" or not isinstance(reply.get("durationMs"), int):
+            raise RuntimeError(f"KAsr failed to transcribe silence: {reply}")
+        if sample := os.environ.get("KASR_PUBLIC_WAV"):
+            encoded = base64.b64encode(Path(sample).read_bytes()).decode("ascii")
+            request = json.dumps({"id": 52, "method": "voice.transcribe", "params": {"audioBase64": encoded}}).encode()
+            reply = send_rpc(connection, mask, 52, request).get("result", {})
+            if reply.get("text") != "欢迎大家来体验达摩院推出的语音识别模型。":
+                raise RuntimeError("KAsr Mandarin fixture mismatch")
+        connection.settimeout(2)
         transcribe = send_rpc(connection, mask, 46, b'{"id":46,"method":"voice.transcribe","params":{}}')
-        if (transcribe.get("error") or {}).get("code") not in {"bad_request", "unsupported_method"}:
+        if (transcribe.get("error") or {}).get("code") != "bad_request":
             raise RuntimeError(f"voice.transcribe did not fail visibly: {transcribe}")
         spirits = send_rpc(connection, mask, 44, b'{"id":44,"method":"spirits","params":{"action":"list"}}')
         if not isinstance(spirits.get("result"), list):
@@ -371,15 +397,15 @@ def websocket_smoke(port: int, token: str, product: str) -> None:
         reply = send_rpc(connection, mask, 19, request)
         if reply.get("result", {}).get("items") != []:
             raise RuntimeError(f"deleted thread still has items: {reply}")
-        request = json.dumps({"id": 20, "method": "settings.update", "params": {"patch": {"idleReleaseMinutes": 7, "closeToTray": False, "voice": {"modelId": "k-smoke"}}}}, separators=(",", ":")).encode()
+        request = json.dumps({"id": 20, "method": "settings.update", "params": {"patch": {"idleReleaseMinutes": 7, "closeToTray": False}}}, separators=(",", ":")).encode()
         reply = send_rpc(connection, mask, 20, request)
         settings = reply.get("result", {})
-        if settings.get("idleReleaseMinutes") != 7 or settings.get("closeToTray") is not False or settings.get("voice", {}).get("modelId") != "k-smoke":
+        if settings.get("idleReleaseMinutes") != 7 or settings.get("closeToTray") is not False or "voice" in settings:
             raise RuntimeError(f"unexpected settings.update response: {reply}")
         request = b'{"id":21,"method":"settings.get","params":{}}'
         reply = send_rpc(connection, mask, 21, request)
         settings = reply.get("result", {})
-        if settings.get("idleReleaseMinutes") != 7 or settings.get("voice", {}).get("modelId") != "k-smoke":
+        if settings.get("idleReleaseMinutes") != 7 or "voice" in settings:
             raise RuntimeError(f"settings did not persist: {reply}")
         request = b'{"id":22,"method":"settings.update","params":{"patch":{"notificationsEnabled":false}}}'
         reply = send_rpc(connection, mask, 22, request)
@@ -387,7 +413,6 @@ def websocket_smoke(port: int, token: str, product: str) -> None:
         if settings.get("idleReleaseMinutes") != 7 or settings.get("notificationsEnabled") is not False:
             raise RuntimeError(f"settings patches did not merge: {reply}")
         storage_probe = Path(tempfile.mkdtemp(prefix="k-storage-probe-")).resolve()
-        voice_probe = Path(tempfile.mkdtemp(prefix="k-voice-probe-")).resolve()
         try:
             storage_request = json.dumps({"id": 29, "method": "storage.set", "params": {
                 "kind": "quick_chats", "path": str(storage_probe),
@@ -412,21 +437,20 @@ def websocket_smoke(port: int, token: str, product: str) -> None:
             delete_reply = send_rpc(connection, mask, 34, delete_request)
             if "error" in delete_reply or list((storage_probe / "sessions").glob("*/*/session.json")):
                 raise RuntimeError(f"quick-chat session cleanup failed: {delete_reply}")
-            storage_request = json.dumps({"id": 30, "method": "storage.set", "params": {
-                "kind": "voice", "path": str(voice_probe),
-            }}, separators=(",", ":")).encode()
-            storage_reply = send_rpc(connection, mask, 30, storage_request)
-            storage = storage_reply.get("result", {})
-            if "error" in storage_reply or storage.get("voice", {}).get("path") != str(voice_probe) or not storage.get("voice", {}).get("custom"):
-                raise RuntimeError(f"storage.set voice failed: {storage_reply}")
-            for request_id, kind in ((31, "quick_chats"), (32, "voice")):
-                reset_request = json.dumps({"id": request_id, "method": "storage.set", "params": {"kind": kind}}, separators=(",", ":")).encode()
-                reset_reply = send_rpc(connection, mask, request_id, reset_request)
-                if "error" in reset_reply:
-                    raise RuntimeError(f"storage reset failed: {reset_reply}")
+            if "voice" in storage:
+                raise RuntimeError("Retired model folder still present")
+            for request_id, method, params in (
+                (30, "storage.set", {"kind": "voice"}),
+                (31, "settings.update", {"patch": {"voice": {"modelId": "legacy"}}}),
+            ):
+                request = json.dumps({"id": request_id, "method": method, "params": params}).encode()
+                if "error" not in send_rpc(connection, mask, request_id, request):
+                    raise RuntimeError(f"Retired voice setting accepted by {method}")
+            reset = send_rpc(connection, mask, 32, b'{"id":32,"method":"storage.set","params":{"kind":"quick_chats"}}')
+            if "error" in reset:
+                raise RuntimeError(f"storage reset failed: {reset}")
         finally:
             shutil.rmtree(storage_probe, ignore_errors=True)
-            shutil.rmtree(voice_probe, ignore_errors=True)
         # Verify KOffice status & live embedded session open/render/edit/close when staged.
         reply = send_rpc(connection, mask, 23, b'{"id":23,"method":"koffice.status","params":{}}')
         ko_status = reply.get("result", {})

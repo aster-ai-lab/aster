@@ -105,7 +105,7 @@ def desktop(app, agent, build_only):
     name = ("ToWork" if towork else "Aster") + (".exe" if os.name == "nt" else "")
     bundle = debug / "local-k"
     bundle.mkdir(exist_ok=True)
-    for src in [debug / name, agent, host]:
+    for src in [debug / name, agent, host, host.with_name("kasr-desktop" + host.suffix)]:
         shutil.copy2(src, bundle / src.name)
     if towork:
         shutil.copy2(root / "apps/desktop/src-tauri/towork.acl", bundle / "towork.acl")

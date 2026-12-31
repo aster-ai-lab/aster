@@ -31,6 +31,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "kact"))
 from candidate import select_modules
 from cross import TRIPLES, compile_for
 from quickjs_source import install_quickjs
+from kasr import build_kasr
 from toolchain import ROOT, TARGET, install
 
 
@@ -74,6 +75,7 @@ def build(target: str) -> Path:
             compile_for(compiler, isolated / "apps/aster-desktop", target, candidate)
             if not candidate.is_file() or candidate.stat().st_size == 0:
                 raise RuntimeError(f"empty cross-built K Desktop Host for {target}")
+        build_kasr(compiler, target, output.parent)
         os.replace(candidate, output)
     return output
 

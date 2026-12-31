@@ -51,7 +51,7 @@ for app in desktop work; do
     (cd dist && sha256sum -c "$output.sha256")
     test "$(dpkg-deb -f "dist/$output" Architecture)" = "$deb"
     dpkg-deb -x "dist/$output" "$readback"
-    for binary in "$name" aster-acp aster-desktop-host asterdive; do
+    for binary in "$name" aster-acp aster-desktop-host kasr-desktop asterdive; do
       full="$readback/$install_dir/$binary"
       LD_LIBRARY_PATH="$libpath" ldd "$full" > links
       if grep 'not found' links; then exit 1; fi
@@ -96,6 +96,7 @@ EOF
   printf DEB | dd of="$stage/$install_dir/$name" bs=1 seek="$((offsets[0] + ${#marker}))" conv=notrunc status=none
   install -m755 "target/desktop-acp/linux-$arch/aster-acp" "$stage/$install_dir/aster-acp"
   install -m755 "target/desktop-host/linux-$arch/aster-desktop-host" "$stage/$install_dir/aster-desktop-host"
+  install -m755 "target/desktop-host/linux-$arch/kasr-desktop" "$stage/$install_dir/kasr-desktop"
   install -m755 "$work/engine/$arch/$app-$arch" "$stage/$install_dir/asterdive"
   cp -R "apps/$app/apps/web/dist" "$stage/$install_dir/web"
   ln -s "/$install_dir/$name" "$stage/usr/bin/$package"
@@ -125,7 +126,7 @@ EOF
   cmp "$src/icons/128x128.png" "$readback/$icon"
   cmp "$stage/usr/share/applications/$package.desktop" "$readback/usr/share/applications/$package.desktop"
   if [[ $app == work ]]; then cmp "$src/towork.acl" "$readback/$install_dir/towork.acl"; fi
-  for binary in "$name" aster-acp aster-desktop-host asterdive; do
+  for binary in "$name" aster-acp aster-desktop-host kasr-desktop asterdive; do
     full="$readback/$install_dir/$binary"
     test -x "$full"
     cmp "$stage/$install_dir/$binary" "$full"

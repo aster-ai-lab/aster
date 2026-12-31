@@ -89,6 +89,7 @@ compile() {
   python3 - "$acp" "$host" "$engine/asterdive.exe" "$repo/apps/web/dist" > "$tmp/config.json" <<'PY'
 import json, pathlib, sys
 files = {str(pathlib.Path(f).resolve(strict=True)): pathlib.Path(f).name for f in sys.argv[1:4]}
+files[str(pathlib.Path(sys.argv[2]).with_name("kasr-desktop.exe").resolve(strict=True))] = "kasr-desktop.exe"
 files[str(pathlib.Path(sys.argv[4]).resolve(strict=True))] = "web"
 print(json.dumps({"bundle": {"resources": files}}))
 PY
@@ -107,7 +108,7 @@ package() {
   local unpack="$tmp/$name"
   test -s "$installer" || { echo "Missing $installer" >&2; exit 1; }
   7zz x -y "-o$unpack" "$installer" >/dev/null
-  python3 scripts/check-desktop-windows-cross.py "$target" "$repo" "$unpack" "$acp" "$engine/asterdive.exe" "$app_dir/$name.exe"
+  python3 scripts/check-desktop-windows-cross.py "$target" "$repo" "$unpack" "$acp" "$engine/asterdive.exe" "$app_dir/$name.exe" "$root/target/desktop-host/win32-$arch/aster-desktop-host.exe"
   if [[ $name == Aster ]]; then
     python3 scripts/check_desktop_office.py "$unpack/Aster.exe" "$repo/apps/web/dist"
   fi

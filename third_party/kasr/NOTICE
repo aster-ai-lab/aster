@@ -1,0 +1,18 @@
+KASR is a Pure K implementation informed by TinyASR's TZF6 model format,
+feature extraction, Zipformer encoder and token-duration decoder.
+
+Reference: tinyasr, dkaraush and contributors
+https://github.com/dkaraush/tinyasr/tree/39021c5372df3d311c9968583c60331e03ab097b
+Upstream license: GPL-3.0-or-later. See COPYING.
+Changes: K implementation, fixed model profile, packed storage, independent
+FFT and matrix operations, greedy decoding and energy-based segmentation.
+The upstream Rust library and speech recordings are not included.
+
+Desktop distribution
+The K sources are adapted from kense-labs/kasr at 4c602c5, GPL-3.0-or-later.
+main.k reads bounded WAV input on stdin and embeds the model. The inference
+code is unchanged apart from naming the weight file size constant.
+This distribution includes the uncompressed TinyASR Chinese model zh.tzf
+from https://huggingface.co/TelegramMessenger/TinyASR (models/zh.tzf.gz).
+SHA-256 77e634e6b16298862169df056b9f279dc9d4fd13f982eccc4f690c86a35e1bdd
+Build with K 0.9.3: k build --offline --locked -O3 -o kasr-desktop main.k

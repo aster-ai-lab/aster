@@ -1915,36 +1915,7 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
         }
         return;
     }
-    if method == "voice.status" {
-        var out: u8[>..] = [];
-        desktopvoice::status(state, out);
-        send_text(sock, str("{\"id\":", id[..], ",\"result\":", out[..], "}"));
-        return;
-    }
-    if method == "voice.uninstall" {
-        var out: u8[>..] = [];
-        if desktopvoice::uninstall(state, value::text(params, "modelId"), out) {
-            send_text(sock, str("{\"id\":", id[..], ",\"result\":", out[..], "}"));
-        } else {
-            reply_rpc_error(sock, id[..], "bad_request", "Unable to uninstall the voice model");
-        }
-        return;
-    }
-    if method == "voice.cleanup" {
-        var out: u8[>..] = [];
-        var message: u8[>..] = [];
-        if desktopvoice::cleanup(state, value::text(params, "text"), out, message) {
-            send_text(sock, str("{\"id\":", id[..], ",\"result\":", out[..], "}"));
-        } else {
-            reply_rpc_error(sock, id[..], "bad_request", if message.len > 0 { message[..] } else { "Voice cleanup failed" });
-        }
-        return;
-    }
-    if method == "voice.warmup" {
-        send_text(sock, str("{\"id\":", id[..], ",\"result\":{}}"));
-        return;
-    }
-    if method == "voice.install" || method == "voice.transcribe" {
+    if method == "voice.transcribe" {
         let task = AsyncRpcTask { cidx: cidx, id: id[..], method: method, arg1: payload, arg2: "", workspace: workspace, product: product, state: state };
         thread_spawn(async_rpc_worker, copy(task));
         return;
@@ -2577,21 +2548,13 @@ thread_fn async_rpc_worker(task: AsyncRpcTask) {
     } else if task.method[..] == "providers.native" {
         desktopdata::providers_native(task.workspace[..], task.product[..], out);
         format(payload, "{\"id\":", task.id[..], ",\"result\":", out[..], "}");
-    } else if task.method[..] == "voice.install" || task.method[..] == "voice.transcribe" {
+    } else if task.method[..] == "voice.transcribe" {
         var nodes: json::Node[>..] = [];
         var decoded: u8[>..] = [];
         let req, err = json::parse(task.arg1, nodes, decoded);
         let params = if err.len == 0 { json::member(req, "params") } else { json::member(req, "missing") };
         var message: u8[>..] = [];
-        var ok = false;
-        if task.method[..] == "voice.install" {
-            var model_id: u8[>..] = [];
-            model_id.append(value::text(params, "modelId"));
-            ok = desktopvoice::install(task.state[..], model_id[..], out, message);
-        } else {
-            ok = desktopvoice::transcribe(task.state[..], params, out, message);
-        }
-        if ok {
+        if desktopvoice::transcribe(params, out, message) {
             format(payload, "{\"id\":", task.id[..], ",\"result\":", out[..], "}");
         } else {
             format(payload, "{\"id\":", task.id[..], ",\"error\":{\"code\":\"bad_request\",\"message\":",

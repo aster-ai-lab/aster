@@ -15,7 +15,6 @@ HOST = ROOT / "k/apps/aster-desktop/websocket.k"
 
 # Honest disabled payloads: the method is implemented and reports unavailability.
 STATUS_METHODS = {
-    "voice.status",
     "remote.status",
     "push.status",
     "push.subscribe",

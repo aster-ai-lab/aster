@@ -20,7 +20,7 @@ expected_files() {
   local name id pkg lib
   for name in Aster ToWork; do
     id=$(app_id "$name")
-    printf '%s\n' "$name/files/bin/"{"$name",aster-acp,asterdive} \
+    printf '%s\n' "$name/files/bin/"{"$name",aster-acp,aster-desktop-host,kasr-desktop,asterdive} \
       "$name/files/share/applications/$id.desktop" \
       "$name/files/share/icons/hicolor/128x128/apps/$id.png"
     while IFS=: read -r pkg lib; do
@@ -74,8 +74,8 @@ META
   icon="share/icons/hicolor/128x128/apps/$id.png"
   cmp "$name/files/$icon" "$root/export/$icon"
   diff -r "$name/files" "$root/files"
-  for bin in "$name" aster-acp asterdive; do test -x "$root/files/bin/$bin"; done
-  for path in "$root/files/bin/$name" "$root/files/bin/aster-acp" "$root/files/bin/asterdive" "$root/files/lib/"*.so.*; do
+  for bin in "$name" aster-acp aster-desktop-host kasr-desktop asterdive; do test -x "$root/files/bin/$bin"; done
+  for path in "$root/files/bin/$name" "$root/files/bin/aster-acp" "$root/files/bin/aster-desktop-host" "$root/files/bin/kasr-desktop" "$root/files/bin/asterdive" "$root/files/lib/"*.so.*; do
     test "$(od -An -tu2 -j18 -N2 "$path" | tr -d ' ')" = "$elf"
   done
   echo "Verified $id $machine"

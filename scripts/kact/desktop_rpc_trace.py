@@ -12,7 +12,7 @@ from toolchain import sha
 
 METHODS = frozenset("""
 app.hello app.setBadge app.presence spirits prefs.get prefs.set agents.list projects.list settings.get
-voice.status threads.list threads.active threads.open agents.options threads.start workspace.worktrees
+threads.list threads.active threads.open agents.options threads.start workspace.worktrees
 workspace.gitStatus app.checkUpdate
 """.split())
 

@@ -34,6 +34,7 @@ config=$(python3 - "$acp" "$engine_dir/asterdive" "$host" "$desktop/apps/web/dis
 import json, pathlib, sys
 files = {"MacOS/aster-acp": str(pathlib.Path(sys.argv[1]).resolve(strict=True)),
          "MacOS/aster-desktop-host": str(pathlib.Path(sys.argv[3]).resolve(strict=True)),
+         "MacOS/kasr-desktop": str(pathlib.Path(sys.argv[3]).with_name("kasr-desktop").resolve(strict=True)),
          "MacOS/asterdive": str(pathlib.Path(sys.argv[2]).resolve(strict=True)),
          "Resources/web": str(pathlib.Path(sys.argv[4]).resolve(strict=True)),
          "Resources/koffice": str(pathlib.Path(sys.argv[5]).resolve(strict=True))}
@@ -45,7 +46,7 @@ PY
   CI=true pnpm dlx @tauri-apps/cli@2.12.6 build --ci --bundles app --config "$config" -- --locked
 )
 contents=${CARGO_TARGET_DIR:-$root/apps/desktop/target}/release/bundle/macos/Aster.app/Contents
-for binary in Aster aster-acp aster-desktop-host asterdive; do
+for binary in Aster aster-acp aster-desktop-host kasr-desktop asterdive; do
   test -x "$contents/MacOS/$binary"
   test "$(lipo -archs "$contents/MacOS/$binary")" = arm64
 done

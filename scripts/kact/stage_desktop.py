@@ -62,7 +62,7 @@ def check_macos(app, version, source, web_dist):
     checked(data["CFBundleShortVersionString"] == version, "Wrong Desktop bundle version")
     checked(data["CFBundleExecutable"] == "Aster", "Wrong bundle entry point")
     found = {}
-    for name in ["Aster", "asterdive", "aster-acp"]:
+    for name in ["Aster", "asterdive", "aster-acp", "aster-desktop-host", "kasr-desktop"]:
         path = contents / "MacOS" / name
         checked(not path.is_symlink() and path.is_file() and os.access(path, os.X_OK)
                 and output("lipo", "-archs", path) == "arm64", "Missing or invalid Desktop executable")
@@ -157,7 +157,7 @@ def build_snapshot(target, pair, out, root, head, tree):
         artifact = out / f"Aster-{version}-windows-x64-setup.exe"
         with tempfile.TemporaryDirectory(dir=out) as temp:
             subprocess.run(["7zz", "x", "-y", "-o"+temp, artifact], check=True, stdout=subprocess.DEVNULL)
-            files = {name:sha(Path(temp)/name) for name in ["Aster.exe", "aster-acp.exe", "asterdive.exe"]}
+            files = {name:sha(Path(temp)/name) for name in ["Aster.exe", "aster-acp.exe", "asterdive.exe", "aster-desktop-host.exe", "kasr-desktop.exe"]}
             checked(files["aster-acp.exe"] == source["sha256"], "Changed installed Windows companion")
     checked(companion(pair, target) == (path, source), "Pair changed during Desktop build")
     receipt = dict(schema="aster.k.desktop.v1", version=version, companion=source, probes=checks,

@@ -568,7 +568,7 @@ fn agent_options(cwd: const u8[:], product: const u8[:], out: u8[>..]&, active_m
     out.append("],\"needsSession\":false}");
 }
 
-fn read_settings_patches(state: const u8[:], idle: i64&, close: bool&, timeout: i64&, port: i64&, resume: bool&, editor: u8[>..]&, notifications: bool&, auto_title: bool&, voice_model: u8[>..]&) {
+fn read_settings_patches(state: const u8[:], idle: i64&, close: bool&, timeout: i64&, port: i64&, resume: bool&, editor: u8[>..]&, notifications: bool&, auto_title: bool&) {
     var raw: u8[>..] = [];
     if !store::read_bounded(config::join_path(state, "desktop-settings.jsonl"), 1048576, raw) { return; }
     for line in split(raw, '\n') {
@@ -587,8 +587,6 @@ fn read_settings_patches(state: const u8[:], idle: i64&, close: bool&, timeout: 
         if json::member(patch, "externalEditor") { editor.clear(); editor.append(value::text(patch, "externalEditor")); }
         if json::member(patch, "notificationsEnabled") { notifications = value::flag(patch, "notificationsEnabled"); }
         if json::member(patch, "autoTitle") { auto_title = value::flag(patch, "autoTitle"); }
-        let voice = json::member(patch, "voice");
-        if voice && json::member(voice, "modelId") { voice_model.clear(); voice_model.append(value::text(voice, "modelId")); }
     }
 }
 
@@ -601,30 +599,22 @@ fn settings_get(state: const u8[:], out: u8[>..]&) {
     var editor: u8[>..] = [];
     var notifications = true;
     var auto_title = false;
-    var voice_model: u8[>..] = [];
-    read_settings_patches(state, idle, close, timeout, port, resume, editor, notifications, auto_title, voice_model);
-    var endpoint: u8[>..] = [];
-    var cleanup: u8[>..] = [];
-    voice_urls(state, endpoint, cleanup);
+    read_settings_patches(state, idle, close, timeout, port, resume, editor, notifications, auto_title);
     let editor_json: u8[>..] = if editor.len > 0 { value::quoted(editor)[..] } else { str("null") };
-    let model_json: u8[>..] = if voice_model.len > 0 { value::quoted(voice_model)[..] } else { str("null") };
-    let endpoint_json: u8[>..] = if endpoint.len > 0 { value::quoted(endpoint)[..] } else { str("null") };
-    let cleanup_json: u8[>..] = if cleanup.len > 0 { value::quoted(cleanup)[..] } else { str("null") };
     out.append(str("{\"agents\":{},\"customAcpAgents\":[],\"idleReleaseMinutes\":", idle,
         ",\"closeToTray\":", close, ",\"confirmationTimeoutSecs\":", timeout, ",\"port\":", port,
         ",\"remoteResume\":", resume, ",\"externalEditor\":", editor_json[..],
         ",\"notificationsEnabled\":", notifications,
-        ",\"notifications\":{\"mode\":\"native\",\"onComplete\":true,\"onInput\":true,\"onError\":true,\"backgroundOnly\":false,\"badgeEnabled\":true,\"badgeScope\":\"all\",\"badgeClear\":\"onOpen\"},\"voice\":{\"modelId\":", model_json[..],
-        ",\"language\":null,\"terms\":[],\"developerTerms\":true,\"removeFillers\":true,\"endpointUrl\":",
-        endpoint_json[..], ",\"endpointModel\":null,\"cleanupUrl\":", cleanup_json[..],
-        ",\"cleanupModel\":null,\"cleanupInstructions\":null},\"autoTitle\":", auto_title, "}"));
+        ",\"notifications\":{\"mode\":\"native\",\"onComplete\":true,\"onInput\":true,\"onError\":true,\"backgroundOnly\":false,\"badgeEnabled\":true,\"badgeScope\":\"all\",\"badgeClear\":\"onOpen\"},\"autoTitle\":", auto_title, "}"));
 }
 
 fn settings_update(payload: const u8[:], state: const u8[:], out: u8[>..]&) -> bool {
     var nodes: json::Node[>..] = [];
     var decoded: u8[>..] = [];
     let request, issue = json::parse(payload, nodes, decoded);
-    if issue.len != 0 || !json::member(json::member(request, "params"), "patch") { return false; }
+    let patch = json::member(json::member(request, "params"), "patch");
+    if issue.len != 0 || !value::fields(patch,
+        " agents customAcpAgents idleReleaseMinutes closeToTray confirmationTimeoutSecs port remoteResume externalEditor notificationsEnabled notifications autoTitle ") { return false; }
     if !store::private_dir(state) { return false; }
     let file = config::join_path(state, "desktop-settings.jsonl");
     if !append_file(file, str(payload, "\n")) || !sync_file(file) { return false; }
@@ -656,44 +646,7 @@ fn prefs_set(state: const u8[:], params: json::Node?) -> bool {
 // Desktop-only folders are kept in a small host-owned record. The K host uses
 // the selected quick-chat folder for future storage operations while retaining
 // the main data directory as the authority for settings and agent state.
-fn storage_paths(state: const u8[:], quick: u8[>..]&, voice: u8[>..]&) {
-    storage_config(state, quick, voice);
-}
-
-fn voice_model_id(state: const u8[:], out: u8[>..]&) {
-    out.clear();
-    var idle: i64 = 30;
-    var close = true;
-    var timeout: i64 = 1800;
-    var port: i64 = 0;
-    var resume = false;
-    var editor: u8[>..] = [];
-    var notifications = true;
-    var auto_title = false;
-    var voice_model: u8[>..] = [];
-    read_settings_patches(state, idle, close, timeout, port, resume, editor, notifications, auto_title, voice_model);
-    out.append(voice_model[..]);
-}
-
-fn voice_urls(state: const u8[:], endpoint: u8[>..]&, cleanup: u8[>..]&) {
-    endpoint.clear();
-    cleanup.clear();
-    var raw: u8[>..] = [];
-    if !store::read_bounded(config::join_path(state, "desktop-settings.jsonl"), 1048576, raw) { return; }
-    for line in split(raw, '\n') {
-        if line.len == 0 { continue; }
-        var nodes: json::Node[>..] = [];
-        var decoded: u8[>..] = [];
-        let request, issue = json::parse(line, nodes, decoded);
-        if issue.len != 0 { continue; }
-        let voice = json::member(json::member(json::member(request, "params"), "patch"), "voice");
-        if !voice { continue; }
-        if json::member(voice, "endpointUrl") { endpoint.clear(); endpoint.append(value::text(voice, "endpointUrl")); }
-        if json::member(voice, "cleanupUrl") { cleanup.clear(); cleanup.append(value::text(voice, "cleanupUrl")); }
-    }
-}
-
-fn storage_config(state: const u8[:], quick: u8[>..]&, voice: u8[>..]&) {
+fn storage_config(state: const u8[:], quick: u8[>..]&) {
     var raw: u8[>..] = [];
     if !store::read_bounded(config::join_path(state, "desktop-storage.json"), 65536, raw) { return; }
     var nodes: json::Node[>..] = [];
@@ -701,42 +654,31 @@ fn storage_config(state: const u8[:], quick: u8[>..]&, voice: u8[>..]&) {
     let record, issue = json::parse(raw, nodes, decoded);
     if issue.len != 0 { return; }
     let configured_quick = value::text(record, "quickChats");
-    let configured_voice = value::text(record, "voice");
     if configured_quick.len > 0 { quick.append(configured_quick); }
-    if configured_voice.len > 0 { voice.append(configured_voice); }
 }
 
 fn quick_chat_root(state: const u8[:], out: u8[>..]&) {
     var quick: u8[>..] = [];
-    var voice: u8[>..] = [];
-    storage_config(state, quick, voice);
+    storage_config(state, quick);
     out.clear();
     if quick.len > 0 { out.append(quick[..]); } else { out.append(state); }
 }
 
 fn storage_status(state: const u8[:], out: u8[>..]&) {
     var quick: u8[>..] = [];
-    var voice: u8[>..] = [];
-    storage_config(state, quick, voice);
+    storage_config(state, quick);
     let quick_path = if quick.len > 0 { quick[..] } else { state };
-    let voice_path = if voice.len > 0 { voice[..] } else { state };
     let quick_custom = quick.len > 0;
-    let voice_custom = voice.len > 0;
     format(out, "{\"data\":{\"path\":", value::quoted(state)[..],
         ",\"bytes\":0,\"custom\":false},\"quickChats\":{\"path\":",
         value::quoted(quick_path)[..], ",\"bytes\":0,\"custom\":", quick_custom,
-        "},\"earlierQuickChats\":[],\"voice\":{\"path\":",
-        value::quoted(voice_path)[..], ",\"bytes\":0,\"custom\":", voice_custom,
-        "},\"dataParts\":[]}");
+        "},\"earlierQuickChats\":[],\"dataParts\":[]}");
 }
 
 fn storage_set(state: const u8[:], params: json::Node?, out: u8[>..]&) -> bool {
     let kind = value::text(params, "kind");
-    if kind != "quick_chats" && kind != "voice" { return false; }
+    if kind != "quick_chats" { return false; }
     let requested = trim(value::text(params, "path"));
-    var quick: u8[>..] = [];
-    var voice: u8[>..] = [];
-    storage_config(state, quick, voice);
     var selected: u8[>..] = [];
     if requested.len > 0 {
         if !path::is_abs(requested) || requested.len > 4096 || contains(requested, 0) { return false; }
@@ -746,19 +688,9 @@ fn storage_set(state: const u8[:], params: json::Node?, out: u8[>..]&) -> bool {
         var entries: dirscan::Entry[>..] = [];
         if !dirscan::read(selected[..], entries) || entries.len != 0 { return false; }
     }
-    if kind == "quick_chats" {
-        quick.clear();
-        if requested.len > 0 { quick.append(selected[..]); }
-    } else {
-        voice.clear();
-        if requested.len > 0 { voice.append(selected[..]); }
-    }
     if !store::private_dir(state) { return false; }
-    var quick_json: u8[>..] = [];
-    var voice_json: u8[>..] = [];
-    if quick.len > 0 { quick_json.append(value::quoted(quick)[..]); } else { quick_json.append("null"); }
-    if voice.len > 0 { voice_json.append(value::quoted(voice)[..]); } else { voice_json.append("null"); }
-    let record = str("{\"quickChats\":", quick_json[..], ",\"voice\":", voice_json[..], "}");
+    let folder: u8[>..] = if selected.len > 0 { value::quoted(selected)[..] } else { str("null") };
+    let record = str("{\"quickChats\":", folder[..], "}");
     if !store::write_private(config::join_path(state, "desktop-storage.json"), record[..]) { return false; }
     storage_status(state, out);
     return true;

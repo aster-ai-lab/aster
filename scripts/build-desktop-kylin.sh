@@ -99,6 +99,7 @@ for arch in "${arches[@]}"; do
   fi
   target="$machine-unknown-linux-gnu"
   python3 scripts/build-desktop-acp.py "linux-$arch" --verify
+  python3 scripts/build-desktop-host.py "linux-$arch" >/dev/null
   acp_sha=$(python3 -c 'import json, sys; print(json.load(sys.stdin)["sha256"])' <"target/desktop-acp/linux-$arch/agent.json")
   [[ $acp_sha =~ ^[0-9a-f]{64}$ ]] || exit 1
   sysroot="$base/sysroot-$arch"
@@ -115,6 +116,8 @@ for arch in "${arches[@]}"; do
     files="$payload/$name/files"
     mkdir -p "$files/bin" "$files/lib" "$files/share/applications" "$files/share/icons/hicolor/128x128/apps"
     install -m755 "$base/$host/$target/release/$name" "$files/bin/$name"
+    install -m755 "target/desktop-host/linux-$arch/aster-desktop-host" "$files/bin/aster-desktop-host"
+    install -m755 "target/desktop-host/linux-$arch/kasr-desktop" "$files/bin/kasr-desktop"
     python3 scripts/check_desktop_office.py "$files/bin/$name" "apps/$app/apps/web/dist" "$base/$host/$target/release/build"
     install -m755 "target/desktop-acp/linux-$arch/aster-acp" "$files/bin/aster-acp"
     install -m755 "$base/engine/$arch/$app-$arch" "$files/bin/asterdive"
