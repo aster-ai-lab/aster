@@ -798,7 +798,7 @@ fn find_live(hub: const Hub&, thread_id: const u8[:]) -> i64 {
 
 fn alloc_live(hub: const Hub&) -> i64 {
     for i in MAX_THREADS {
-        if !hub.threads[i].active { return i; }
+        if !hub.threads[i].active && !hub.threads[i].acp_alive { return i; }
     }
     for i in MAX_THREADS {
         if hub.threads[i].turn_state == 0 && !hub.threads[i].acp_alive { return i; }
@@ -1095,7 +1095,7 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
     } else {
         secret.len == 0 || session_param == secret
     };
-    if !desktop_policy::rpc_allowed(secret.len > 0, hub.clients[cidx].authenticated, hub.clients[cidx].hello, is_hello, token_matches) {
+    if !desktop_policy::rpc_allowed(secret.len > 0 || hub.clients[cidx].lan, hub.clients[cidx].authenticated, hub.clients[cidx].hello, is_hello, token_matches) {
         if !hub.clients[cidx].hello && !is_hello {
             send_text(sock, str("{\"id\":", id[..], ",\"error\":{\"code\":\"bad_request\",\"message\":\"Call app.hello first\"}}"));
         } else if hub.clients[cidx].hello && is_hello {
@@ -1118,7 +1118,8 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
             value::quoted(platform)[..], ",\"product\":", value::quoted(product)[..],
             ",\"hostname\":\"\",\"homeDir\":", value::quoted(workspace)[..],
             ",\"dataDir\":", value::quoted(state)[..],
-            ",\"quickChatDirs\":[],\"builtinAgentIds\":[\"aster\",\"claude\",\"codex\",\"gemini\",\"devin\",\"opencode\",\"cursor\",\"copilot\",\"goose\",\"cline\",\"kimi\",\"qwen-code\",\"droid\",\"amp\",\"auggie\",\"vibe\",\"kilo\",\"grok\",\"deepseek\",\"codebuddy\",\"pi\"],\"manageHost\":true,\"remoteClient\":",
+            ",\"quickChatDirs\":[],\"builtinAgentIds\":[\"aster\",\"claude\",\"codex\",\"gemini\",\"devin\",\"opencode\",\"cursor\",\"copilot\",\"goose\",\"cline\",\"kimi\",\"qwen-code\",\"droid\",\"amp\",\"auggie\",\"vibe\",\"kilo\",\"grok\",\"deepseek\",\"codebuddy\",\"pi\"],\"manageHost\":",
+            !hub.clients[cidx].lan, ",\"remoteClient\":",
             hub.clients[cidx].lan, ",\"core\":\"k\"}}"));
         return;
     }
@@ -1315,6 +1316,7 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
         if !ready_ok {
             channel::try_send(cmd_ch, "{\"op\":\"detach\"}");
             channel::close(cmd_ch);
+            thread_wait(worker);
             channel::release(cmd_ch);
             var failed: u8[>..] = [];
             desktopcodex::append_switch_result(failed, tid, native, draft, candidate, source[..], "rejected", "spawn_failed", false);
@@ -1324,6 +1326,7 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
         if resumed_id[..] != native {
             channel::try_send(cmd_ch, "{\"op\":\"detach\"}");
             channel::close(cmd_ch);
+            thread_wait(worker);
             channel::release(cmd_ch);
             var changed: u8[>..] = [];
             desktopcodex::append_switch_result(changed, tid, native, draft, candidate, source[..], "rejected", "session_changed", false);
@@ -1798,6 +1801,7 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
                     return;
                 }
                 channel::close(cmd_ch);
+                thread_wait(worker);
                 channel::release(cmd_ch);
             }
         }
@@ -1984,12 +1988,12 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
         var native_id: u8[>..] = [];
         uuid::format(uuid::v4(), native_id);
         var cmd_ch = channel::open_bytes(32, 1048576);
-        var ready_ch = channel::open_bytes(1, 512);
         var worker: i64 = 0;
         if agent_id == "claude" {
-            let launch = desktopclaude::Launch { slot: slot, cwd: workspace, state: state, session_id: native_id[..], model: "", mode: "default", prompt: "", fork_from: native, cmd_ch: cmd_ch, ready_ch: ready_ch };
+            let launch = desktopclaude::Launch { slot: slot, cwd: workspace, state: state, session_id: native_id[..], model: "", mode: "default", prompt: "", fork_from: native, cmd_ch: cmd_ch, ready_ch: channel::ByteChannel { id: 0 } };
             worker = thread_spawn(desktopclaude::session_worker, copy(launch));
         } else {
+            var ready_ch = channel::open_bytes(1, 512);
             let launch = desktopcodex::Launch { slot: slot, cwd: workspace, state: state, session_id: native, model: "", mode: "default", prompt: "", fork: true, cmd_ch: cmd_ch, ready_ch: ready_ch };
             worker = thread_spawn(desktopcodex::session_worker, copy(launch));
             var waited = 0;
@@ -2007,6 +2011,7 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
                 sleep_ms(20);
                 waited += 20;
             }
+            channel::release(ready_ch);
         }
         let thread_id = str(agent_id, ":", native_id[..]);
         hub.threads[slot] = LiveThread {
@@ -2139,6 +2144,7 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
                         }
                     } else {
                         channel::close(cmd_ch);
+                        thread_wait(worker);
                         channel::release(cmd_ch);
                     }
                 }
@@ -2220,6 +2226,7 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
         channel::release(ready_ch);
         if !acp_ok {
             channel::close(cmd_ch);
+            thread_wait(worker);
             channel::release(cmd_ch);
             send_text(sock, str("{\"id\":", id[..], ",\"result\":false}"));
             return;
@@ -2367,6 +2374,10 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
         return;
     }
     if method == "workspace.openExternal" {
+        if hub.clients[cidx].lan {
+            reply_rpc_error(sock, id[..], "forbidden", "Opening host targets requires a local client");
+            return;
+        }
         if desktopdata::workspace_open_external(params, workspace, state) {
             send_text(sock, str("{\"id\":", id[..], ",\"result\":{}}"));
         } else {
@@ -2446,6 +2457,10 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
         return;
     }
     if method == "remote.set" {
+        if hub.clients[cidx].lan {
+            reply_rpc_error(sock, id[..], "forbidden", "Remote settings require a local client");
+            return;
+        }
         var out: u8[>..] = [];
         var message: u8[>..] = [];
         var port_raw: u8[>..] = [];
@@ -2463,6 +2478,10 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
         return;
     }
     if method == "remote.createPairing" {
+        if hub.clients[cidx].lan {
+            reply_rpc_error(sock, id[..], "forbidden", "Pairing creation requires a local client");
+            return;
+        }
         var out: u8[>..] = [];
         var message: u8[>..] = [];
         if !desktopremote::create_pairing(state, value::flag(params, "manageHost"), out, message) {
@@ -2473,6 +2492,10 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
         return;
     }
     if method == "remote.revokeDevice" {
+        if hub.clients[cidx].lan {
+            reply_rpc_error(sock, id[..], "forbidden", "Device revocation requires a local client");
+            return;
+        }
         var out: u8[>..] = [];
         var message: u8[>..] = [];
         if !desktopremote::revoke(state, value::text(params, "deviceId"), out, message) {
@@ -2574,6 +2597,10 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
         return;
     }
     if method == "storage.set" {
+        if hub.clients[cidx].lan {
+            reply_rpc_error(sock, id[..], "forbidden", "Storage management requires a local client");
+            return;
+        }
         var out: u8[>..] = [];
         if desktopdata::storage_set(state, params, out) {
             if value::text(params, "kind") == "quick_chats" { invalidate_standby(hub, workspace, state, product); }
@@ -2585,6 +2612,10 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
         return;
     }
     if method == "storage.clearDiagnostics" {
+        if hub.clients[cidx].lan {
+            reply_rpc_error(sock, id[..], "forbidden", "Diagnostic cleanup requires a local client");
+            return;
+        }
         var out: u8[>..] = [];
         if desktopdata::storage_clear_diagnostics(state, out) {
             send_text(sock, str("{\"id\":", id[..], ",\"result\":", out[..], "}"));
@@ -2602,6 +2633,10 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
         return;
     }
     if starts_with(method, "koffice.") {
+        if method == "koffice.openNative" && hub.clients[cidx].lan {
+            reply_rpc_error(sock, id[..], "forbidden", "Native Office launch requires a local client");
+            return;
+        }
         let km = str(method);
         let kid = str(id[..]);
         let kp = if params { value::encode(params) } else { str("{}") };
@@ -2825,7 +2860,23 @@ fn append_permission_options(options: json::Node?, opts_json: u8[>..]&) {
 
 fn handle_acp_event(hub: Hub&, ev: const desktopev::HostEvent&, state: const u8[:]) {
     let slot = ev.slot;
-    if slot < 0 || slot >= MAX_THREADS || !hub.threads[slot].active { return; }
+    if slot < 0 || slot >= MAX_THREADS { return; }
+    if !hub.threads[slot].active {
+        if ev.kind == desktopev::ACP_EXITED {
+            hub.threads[slot].acp_alive = false;
+            hub.threads[slot].release_after_turn = false;
+            if hub.threads[slot].worker_thread != 0 {
+                thread_wait(hub.threads[slot].worker_thread);
+                hub.threads[slot].worker_thread = 0;
+            }
+            if hub.threads[slot].cmd_ch.id != 0 {
+                channel::close(hub.threads[slot].cmd_ch);
+                channel::release(hub.threads[slot].cmd_ch);
+                hub.threads[slot].cmd_ch = channel::ByteChannel { id: 0 };
+            }
+        }
+        return;
+    }
     if ev.kind == desktopev::ACP_READY {
         if hub.threads[slot].ordinal == 1 {
             var arr: u8[>..] = [];

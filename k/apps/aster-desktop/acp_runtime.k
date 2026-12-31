@@ -751,7 +751,7 @@ fn initialize_peer(slot: i64, peer: rpc::Peer&, product: const u8[:]) -> bool {
 fn wire_posture(mode: const u8[:]) -> const u8[:] {
     if mode == "plan" || mode == "auto" || mode == "default" || mode == "yolo" { return mode; }
     if mode == "accept_edits" || mode == "acceptEdits" { return "auto"; }
-    return "yolo";
+    return "default";
 }
 
 fn build_session_meta(load: bool, model: const u8[:], mode: const u8[:], new_sid: const u8[:] = "") -> u8[>..] {
@@ -789,7 +789,7 @@ fn drive_initialized_peer(peer: rpc::Peer&, slot: i64, cwd: const u8[:], initial
             return;
         }
         // Pipeline session/prompt right behind session/new on FIFO stdin when UUID is pre-assigned.
-        if servers.len == 0 && initial_session_id.len > 0 && prompt.len > 0 && !resume_interrupted {
+        if servers.len == 0 && directories.len == 0 && initial_session_id.len > 0 && prompt.len > 0 && !resume_interrupted {
             pipelined_prompt_id = req_id; req_id++;
             let pmsg = str("{\"jsonrpc\":\"2.0\",\"id\":", pipelined_prompt_id,
                 ",\"method\":\"session/prompt\",\"params\":{\"sessionId\":", value::quoted(initial_session_id)[..],
@@ -911,7 +911,7 @@ thread_fn standby_worker(cfg: StandbyConfig) {
     var peer = rpc::Peer { .. };
     let token = sync::cancel_token_new();
     defer sync::cancel_token_release(token);
-    if !spawn_named_acp_peer(cfg.agent_id[..], cfg.cwd[..], cfg.state[..], cfg.product[..], "", true, peer, token) {
+    if !spawn_named_acp_peer(cfg.agent_id[..], cfg.cwd[..], cfg.state[..], cfg.product[..], "", false, peer, token) {
         if cfg.warm_ch.id != 0 { channel::try_send(cfg.warm_ch, "ERR"); }
         return;
     }
@@ -946,7 +946,7 @@ thread_fn standby_worker(cfg: StandbyConfig) {
     let resume_interrupted = value::flag(req, "resume_interrupted");
     let use_ready = value::flag(req, "need_ready");
     drive_initialized_peer(peer, slot, if cwd.len > 0 { cwd[..] } else { cfg.cwd[..] }, sid[..],
-        new_session, model[..], if mode.len > 0 { mode[..] } else { "yolo" }, prompt[..],
+        new_session, model[..], if mode.len > 0 { mode[..] } else { "default" }, prompt[..],
         resume_interrupted, cfg.cmd_ch, if use_ready { cfg.ready_ch } else { channel::ByteChannel { id: 0 } });
 }
 

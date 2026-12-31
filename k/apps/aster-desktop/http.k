@@ -346,13 +346,27 @@ fn handle_office_draft(socket: i64, method: const u8[:], header: const u8[:], qu
 
 fn static_page(socket: i64, req_path: const u8[:], root: const u8[:], keep_alive: bool, is_head: bool, ok_write: bool&) -> bool {
     if req_path == "/api" || starts_with(req_path, "/api/") { return false; }
-    if root.len == 0 || req_path.len > 2048 || find(req_path, "..") >= 0 || contains(req_path, '\\') { return false; }
+    if root.len == 0 || req_path.len == 0 || req_path.len > 2048 || !starts_with(req_path, "/") || starts_with(req_path, "//") || find(req_path, "..") >= 0 || contains(req_path, '\\') { return false; }
     let relative = if req_path == "/" { "index.html" } else { req_path[1..] };
-    var file = config::join_path(root, relative);
+    if path::is_abs(relative) { return false; }
+    var canon_root: u8[>..] = [];
+    if !realpath(root, canon_root) { return false; }
+    var file = config::join_path(canon_root[..], relative);
     var is_asset = starts_with(req_path, "/assets/");
-    if stat_kind(file, false) != 1 {
-        file = config::join_path(root, "index.html");
+    var canon_file: u8[>..] = [];
+    var contained = false;
+    if stat_kind(file, false) == 1 && realpath(file, canon_file) {
+        let same_root = canon_file[..] == canon_root[..];
+        let under_slash = starts_with(canon_file[..], str(canon_root[..], "/")[..]);
+        let under_backslash = starts_with(canon_file[..], str(canon_root[..], "\\")[..]);
+        contained = desktop_policy::path_within_workspace(same_root, under_slash, under_backslash);
+    }
+    if !contained {
+        file = config::join_path(canon_root[..], "index.html");
         is_asset = false;
+    } else {
+        file.clear();
+        file.append(canon_file[..]);
     }
     var body: u8[>..] = [];
     if !store::read_bounded(file, 16777216, body) { return false; }

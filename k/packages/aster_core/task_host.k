@@ -64,13 +64,15 @@ fn cancel_turn(session: Family&, epoch: i64) {
 
 fn observe(s: Family&, parent: sync::CancelToken, event: const agent::Event&) {
     if event.kind == agent::CHILD_START {
+        if sync::cancel_token_valid(s.child) { sync::cancel_token_release(s.child); }
         s.child = event.token;
         s.child_id.clear();
         s.child_id.append(event.key);
         if sync::cancel_token_is_canceled(parent) { sync::cancel_token_cancel(s.child); }
     }
     if event.kind == agent::CHILD_END {
-        sync::cancel_token_release(s.child);
+        if sync::cancel_token_valid(s.child) { sync::cancel_token_release(s.child); }
+        s.child = sync::CancelToken { .. };
         s.child_id.clear();
     }
 }

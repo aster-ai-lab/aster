@@ -66,9 +66,11 @@ fn save_download(run: const agent::Run&, args: json::Node?, out: u8[>..]&, commi
     var version: u64[6] = [0; 6];
     var exists = false;
     if path.len > 0 {
-        if !tools::resolve_for(run, path, true, full) || !allowed(run, full) { out.append("Download destination denied"); return false; }
+        if !tools::resolve_for(run, path, false, full, true) || !allowed(run, full) { out.append("Download destination denied"); return false; }
         exists = stat_kind(full, false) != 0;
         if exists && (!overwrite || !stamp(full, version)) { out.append("Download destination exists or is unavailable"); return false; }
+        full.clear();
+        if !tools::resolve_for(run, path, true, full) { out.append("Download destination denied"); return false; }
     }
     let parent = if full.len > 0 { str(path::dir(full)) } else { str(run.workspace[..]) };
     let owner = filelock::pin_directory(parent);
