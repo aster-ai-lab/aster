@@ -313,7 +313,7 @@ fn handle_acp_update(slot: i64, update: json::Node?) {
     }
 }
 
-fn run_prompt_turn(slot: i64, peer: rpc::Peer&, session_id: const u8[:], prompt_text: const u8[:],
+fn run_prompt_turn(slot: i64, peer: rpc::Peer&, session_id: const u8[:], prompt_blocks: const u8[:],
                    req_id: i64&, auto_approve: bool, cmd_ch: channel::ByteChannel, resume_interrupted: bool = false,
                    pre_sent_id: i64 = 0) -> bool {
     let prompt_id = if pre_sent_id > 0 { pre_sent_id } else { req_id };
@@ -326,7 +326,7 @@ fn run_prompt_turn(slot: i64, peer: rpc::Peer&, session_id: const u8[:], prompt_
         } else {
             str("{\"jsonrpc\":\"2.0\",\"id\":", prompt_id,
                 ",\"method\":\"session/prompt\",\"params\":{\"sessionId\":", value::quoted(session_id)[..],
-                ",\"prompt\":[{\"type\":\"text\",\"text\":", value::quoted(prompt_text)[..], "}]",
+                ",\"prompt\":", prompt_blocks,
                 if desktopcomputer::bridge_ready() { ",\"_meta\":{\"aster/computerUse\":true}" } else { "" },
                 "}}")
         };
@@ -603,7 +603,7 @@ fn drive_initialized_peer(peer: rpc::Peer&, slot: i64, cwd: const u8[:], initial
             pipelined_prompt_id = req_id; req_id++;
             let pmsg = str("{\"jsonrpc\":\"2.0\",\"id\":", pipelined_prompt_id,
                 ",\"method\":\"session/prompt\",\"params\":{\"sessionId\":", value::quoted(initial_session_id)[..],
-                ",\"prompt\":[{\"type\":\"text\",\"text\":", value::quoted(prompt)[..], "}]",
+                ",\"prompt\":", prompt,
                 if desktopcomputer::bridge_ready() { ",\"_meta\":{\"aster/computerUse\":true}" } else { "" },
                 "}}");
             if !send_acp(slot, peer, pmsg[..]) { pipelined_prompt_id = 0; }
@@ -688,9 +688,10 @@ fn drive_initialized_peer(peer: rpc::Peer&, slot: i64, cwd: const u8[:], initial
         if op == "resume" {
             if !run_prompt_turn(slot, peer, session_id[..], "", req_id, auto_approve, cmd_ch, true) { break; }
         } else if op == "send" {
-            let text = value::text(cmd, "text");
-            if text.len > 0 {
-                if !run_prompt_turn(slot, peer, session_id[..], text, req_id, auto_approve, cmd_ch, false) { break; }
+            let parts = json::member(cmd, "prompt");
+            if value::is_array(parts) {
+                let blocks = value::encode(parts);
+                if !run_prompt_turn(slot, peer, session_id[..], blocks[..], req_id, auto_approve, cmd_ch, false) { break; }
             }
         } else if op == "set_option" {
             let oid = value::text(cmd, "optionId");

@@ -126,7 +126,7 @@ fn investigate(run: const Run&, token: sync::CancelToken, child: children::Track
         if sync::cancel_token_is_canceled(run.cancel) || sync::cancel_token_is_canceled(token) { return false; }
         var reply = model::Completion { .. };
         if !model::infer(run, history, reply, totals, true, token, output, verify, "", exhausted, true, "", mask) { return false; }
-        if !images::retire(history) { return false; }
+        if !images::retire(history, run.workspace, run.directory) { return false; }
         child.turns++;
         child.tokens += reply.input + reply.output;
         children::announce(run, child);
@@ -602,7 +602,7 @@ fn drive_inner(run: const Run&, log: effects::Journal&, history: u8[>..]&, total
             }
         }
         let source = TaskPrefix { messages: scoped_context[..], digest: psha[..], scope: active_scope[..] };
-        if !images::retire(history) { error.append("Invalid attachment"); return "error"; }
+        if !images::retire(history, run.workspace, run.directory) { error.append("Invalid attachment"); return "error"; }
         if reply.calls.len > 0 && !policy::tool_capacity(run.max_tool_rounds, log.tool_runs, reply.calls.len) {
             if !effects::budget_denied(log, reply.calls[0].name) { error.append(effects::UNAVAILABLE); return "error"; }
             return "max_turn_requests";
@@ -895,7 +895,7 @@ fn run_bound(run: const Run&, log: effects::Journal&, history: u8[>..]&, totals:
         delta.cache_written -= baseline.cache_written;
         delta.cache_reports -= baseline.cache_reports;
         delta.write_reports -= baseline.write_reports;
-        if !goal::settle(run, log, progress, delta, !accountable) || !images::retire(history) ||
+        if !goal::settle(run, log, progress, delta, !accountable) || !images::retire(history, run.workspace, run.directory) ||
             !snapshot::persist(run, log, history, if initial { totals } else { delta }, text, stop) {
             post(Event { kind: ERROR, owner: run.owner, data: effects::UNAVAILABLE, .. });
             return;
@@ -1095,7 +1095,7 @@ fn run_turn(run: Run&, submission: const Submission&) {
         post(Event { kind: ERROR, owner: run.owner, data: effects::UNAVAILABLE, .. });
         return;
     }
-    if !images::retire(history) || !snapshot::persist(run, log, history, totals, original, stop) {
+    if !images::retire(history, run.workspace, run.directory) || !snapshot::persist(run, log, history, totals, original, stop) {
         post(Event { kind: ERROR, owner: run.owner, data: "Unable to commit session snapshot.", .. });
         return;
     }

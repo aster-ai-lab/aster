@@ -4,6 +4,7 @@
 namespace images;
 import std;
 import os;
+import path;
 import json;
 import base64;
 import crypto;
@@ -26,12 +27,15 @@ fn kind(bytes: const u8[:]) -> const u8[:] {
     return "";
 }
 
+fn extension(mime: const u8[:]) -> const u8[:] {
+    return if mime == "image/png" { ".png" } else if mime == "image/jpeg" { ".jpg" } else if mime == "image/gif" { ".gif" } else { ".webp" };
+}
+
 fn persist(directory: const u8[:], mime: const u8[:], data: const u8[:], batch: Batch&) -> bool {
     if mime.len == 0 || data.len == 0 || data.len > MAX_IMAGE || data.len > 41943040 - batch.total || mime != kind(data) { return false; }
-    let ext = if mime == "image/png" { ".png" } else if mime == "image/jpeg" { ".jpg" } else if mime == "image/gif" { ".gif" } else { ".webp" };
     var digest: u8[>..] = [];
     crypto::sha256_hex(data, digest);
-    let name = str(digest[..], ext);
+    let name = str(digest[..], extension(mime));
     let root = config::join_path(directory, "images");
     if stat_kind(directory, false) != 2 || !store::private_dir(root) { return false; }
     let file = config::join_path(root, name);
@@ -88,7 +92,7 @@ fn after_tools(history: u8[>..]&, pixels: const u8[:]) {
     }
 }
 
-fn retire(history: u8[>..]&) -> bool {
+fn retire(history: u8[>..]&, workspace: const u8[:], directory: const u8[:]) -> bool {
     if find(history[..], "\"image_url\"") < 0 { return true; }
     let input = str("[", history[..], "]");
     var nodes: json::Node[>..] = [];
@@ -97,6 +101,8 @@ fn retire(history: u8[>..]&) -> bool {
     guard msgs else { return false; }
     if err.len > 0 { return false; }
     var out: u8[>..] = [];
+    var relative: u8[>..] = [];
+    let local = path::relative(workspace, directory, relative) && relative[..] != ".." && !starts_with(relative[..], "../");
     var tool_result = false;
     json::each(msgs) { msg =>
         if out.len > 0 { out.push(','); }
@@ -110,8 +116,14 @@ fn retire(history: u8[>..]&) -> bool {
                     var bytes: u8[>..] = [];
                     let mime = parse_image(item, bytes);
                     if mime.len == 0 || kind(bytes) != mime { return false; }
-                    text.append("[image retained: sha256=");
-                    crypto::sha256_hex(bytes, text);
+                    var digest: u8[>..] = [];
+                    crypto::sha256_hex(bytes, digest);
+                    format(text, "[image retained: sha256=", digest[..]);
+                    if local && !tool_result {
+                        let name = str(digest[..], extension(mime));
+                        let file = config::join_path(config::join_path(relative[..], "images"), name[..]);
+                        format(text, " path=", file[..]);
+                    }
                     format(text, " media=", mime, " bytes=", bytes.len, "; pixels omitted after ",
                         if tool_result { "later model activity" } else { "tool activity" }, "]");
                 } else { text.append(value::text(item, "text")); }

@@ -1,4 +1,5 @@
 """Check session commands over real stdio against an isolated local provider."""
+import base64
 import os
 from pathlib import Path
 import tempfile
@@ -56,6 +57,20 @@ class SessionCommands(unittest.TestCase):
         self.assertIn("/clear - Clear model context and keep saved chat history", help_text)
         self.assertIn("Saved chat history is retained", self.prompt("/clear"))
         self.assertEqual(self.model.requests, [])
+
+    def test_pasted_image_is_retained_by_path(self):
+        png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+        image = dict(type="image", mimeType="image/png", data=png)
+        packet = self.peer.rpc("session/prompt", dict(sessionId=self.sid, prompt=[image]))
+        self.assertEqual(packet["result"]["stopReason"], "end_turn")
+        self.assertEqual(self.model.requests[-1]["messages"][-1]["content"],
+                         [dict(type="image_url", image_url=dict(url="data:image/png;base64," + png))])
+        stored, = self.peer.workspace.glob(".aster/sessions/*/*/images/*.png")
+        self.assertEqual(stored.read_bytes(), base64.b64decode(png))
+        self.prompt("where was the attachment saved?")
+        first, _ = [m["content"] for m in self.model.requests[-1]["messages"] if m["role"] == "user"]
+        self.assertNotIn(png, first)
+        self.assertIn(str(stored.relative_to(self.peer.workspace)), first)
 
     def test_failed_attempts_survive_restart_without_being_resent(self):
         class RejectFirstThree(replay.Model):

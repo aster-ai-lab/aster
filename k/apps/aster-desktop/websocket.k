@@ -755,15 +755,27 @@ fn finalize_streaming_items(hub: Hub&, slot: i64) {
     }
 }
 
-fn extract_content_text(params: json::Node?, out: u8[>..]&) -> bool {
-    out.clear();
+fn extract_content(params: json::Node?, agent: const u8[:], out: u8[>..]&, blocks: u8[>..]&) -> bool {
     let content = json::member(params, "content");
     guard content else { return false; }
     if !value::is_array(content) { return false; }
+    var image = false;
+    blocks.append("[");
     json::each(content) { part =>
-        if value::text(part, "type") == "text" { out.append(value::text(part, "text")); }
+        let kind = value::text(part, "type");
+        if kind == "text" {
+            out.append(value::text(part, "text"));
+        } else if kind == "image" {
+            if agent == "codex" || agent == "claude" || value::text(part, "data").len == 0 { return false; }
+            image = true;
+        }
+        if kind == "text" || kind == "image" {
+            if blocks.len > 1 { blocks.append(","); }
+            blocks.append(value::encode(part)[..]);
+        }
     }
-    return out.len > 0 && out.len <= 1048576;
+    blocks.append("]");
+    return (out.len > 0 || image) && out.len <= 1048576 && blocks.len <= 8384512;
 }
 
 fn builtin_agents(product: const u8[:], out: u8[>..]&) {
@@ -951,7 +963,8 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
     }
     if method == "threads.start" {
         var text: u8[>..] = [];
-        if !extract_content_text(params, text) {
+        var blocks: u8[>..] = [];
+        if !extract_content(params, value::text(params, "agentId"), text, blocks) {
             send_text(sock, str("{\"id\":", id[..], ",\"error\":{\"code\":\"bad_request\",\"message\":\"Missing message content\"}}"));
             return;
         }
@@ -993,7 +1006,7 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
         let runtime_state = if agent_id == "aster" { quick_state[..] } else { state };
         if has_acp && agent_id == "aster" {
             let mode_val = if mode.len > 0 { str(mode) } else { str("yolo") };
-            let claimed = claim_standby(hub, slot, base, native_id[..], true, model, mode_val[..], text[..], false, false,
+            let claimed = claim_standby(hub, slot, base, native_id[..], true, model, mode_val[..], blocks[..], false, false,
                 workspace, runtime_state, product, cmd_ch, ready_ch, worker);
             if !claimed {
                 cmd_ch = channel::open_bytes(32, 1048576);
@@ -1006,7 +1019,7 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
                     new_session: true,
                     model: model,
                     mode: mode_val[..],
-                    prompt: text[..],
+                    prompt: blocks[..],
                     product: product,
                     cmd_ch: cmd_ch,
                     ready_ch: channel::ByteChannel { id: 0 },
@@ -1025,7 +1038,7 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
                 new_session: true,
                 model: model,
                 mode: if mode.len > 0 { str(mode) } else { "yolo" },
-                prompt: text[..],
+                prompt: blocks[..],
                 product: product,
                 cmd_ch: cmd_ch,
                 ready_ch: channel::ByteChannel { id: 0 },
@@ -1082,8 +1095,7 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
         if initial_title.len > 0 { hub.threads[slot].title.append(initial_title[..]); }
         if model.len > 0 { hub.threads[slot].model.append(model); }
         if mode.len > 0 { hub.threads[slot].mode.clear(); hub.threads[slot].mode.append(mode); }
-        let user_item = str("{\"id\":\"m-1\",\"ordinal\":1,\"ts\":null,\"turnId\":\"m-1\",\"type\":\"user_message\",\"content\":[{\"type\":\"text\",\"text\":",
-            value::quoted(text)[..], "}]}");
+        let user_item = str("{\"id\":\"m-1\",\"ordinal\":1,\"ts\":null,\"turnId\":\"m-1\",\"type\":\"user_message\",\"content\":", blocks[..], "}");
         push_item(hub, slot, 1, "", user_item[..]);
         var items_arr: u8[>..] = [];
         format_items_array(hub, slot, items_arr);
@@ -1168,7 +1180,8 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
         let tid_separator = find(tid, ":");
         let requested_agent = if tid_separator > 0 { tid[..tid_separator] } else { "aster" };
         var text: u8[>..] = [];
-        if !extract_content_text(params, text) {
+        var blocks: u8[>..] = [];
+        if !extract_content(params, requested_agent, text, blocks) {
             send_text(sock, str("{\"id\":", id[..], ",\"error\":{\"code\":\"bad_request\",\"message\":\"Missing message content\"}}"));
             return;
         }
@@ -1180,6 +1193,13 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
             let next_st = desktop_policy::turn_next(hub.threads[lidx].turn_state, 0);
             if next_st < 0 {
                 send_text(sock, str("{\"id\":", id[..], ",\"error\":{\"code\":\"busy\",\"message\":\"Thread is already running\"}}"));
+                return;
+            }
+            let command = if requested_agent == "claude" || requested_agent == "codex" {
+                str("{\"op\":\"send\",\"text\":", value::quoted(text)[..], "}")
+            } else { str("{\"op\":\"send\",\"prompt\":", blocks[..], "}") };
+            if channel::try_send(hub.threads[lidx].cmd_ch, command[..]) != 1 {
+                send_text(sock, str("{\"id\":", id[..], ",\"error\":{\"code\":\"busy\",\"message\":\"Unable to queue message\"}}"));
                 return;
             }
             hub.threads[lidx].turn_state = next_st;
@@ -1197,13 +1217,12 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
             }
             let user_item = str("{\"id\":", value::quoted(mid)[..], ",\"ordinal\":", ord,
                 ",\"ts\":null,\"turnId\":", value::quoted(mid)[..],
-                ",\"type\":\"user_message\",\"content\":[{\"type\":\"text\",\"text\":", value::quoted(text)[..], "}]}");
+                ",\"type\":\"user_message\",\"content\":", blocks[..], "}");
             push_item(hub, lidx, ord, "", user_item[..]);
             broadcast_thread_event(hub, lidx, str("{\"type\":\"item_added\",\"item\":", user_item[..], "}")[..]);
             var summary: u8[>..] = [];
             format_live_summary(hub.threads[lidx], summary);
             broadcast_thread_event(hub, lidx, str("{\"type\":\"summary\",\"thread\":", summary[..], "}")[..]);
-            channel::try_send(hub.threads[lidx].cmd_ch, str("{\"op\":\"send\",\"text\":", value::quoted(text)[..], "}"));
             send_text(sock, str("{\"id\":", id[..], ",\"result\":{}}"));
             return;
         }
@@ -1219,7 +1238,7 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
                 var requested_state: u8[>..] = [];
                 desktopdata::quick_chat_root(state, requested_state);
                 let runtime_state = if requested_agent == "aster" { requested_state[..] } else { state };
-                let claimed = requested_agent == "aster" && claim_standby(hub, slot, base[..], native, false, tmodel[..], tmode[..], text[..], false, true,
+                let claimed = requested_agent == "aster" && claim_standby(hub, slot, base[..], native, false, tmodel[..], tmode[..], blocks[..], false, true,
                     workspace, runtime_state, product, cmd_ch, ready_ch, worker);
                 if !claimed && requested_agent == "aster" {
                     cmd_ch = channel::open_bytes(32, 1048576);
@@ -1233,7 +1252,7 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
                         new_session: false,
                         model: tmodel[..],
                         mode: tmode[..],
-                        prompt: text[..],
+                        prompt: blocks[..],
                         product: product,
                         cmd_ch: cmd_ch,
                         ready_ch: ready_ch,
@@ -1252,7 +1271,7 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
                 }
                 if !claimed && requested_agent != "aster" && requested_agent != "claude" && requested_agent != "codex" {
                     cmd_ch = channel::open_bytes(32, 1048576);
-                    let launch = desktopacp::Launch { slot: slot, agent_id: requested_agent, cwd: base[..], state: runtime_state, session_id: native, new_session: false, model: tmodel[..], mode: tmode[..], prompt: text[..], product: product, cmd_ch: cmd_ch, ready_ch: ready_ch };
+                    let launch = desktopacp::Launch { slot: slot, agent_id: requested_agent, cwd: base[..], state: runtime_state, session_id: native, new_session: false, model: tmodel[..], mode: tmode[..], prompt: blocks[..], product: product, cmd_ch: cmd_ch, ready_ch: ready_ch };
                     worker = thread_spawn(desktopacp::session_worker, copy(launch));
                 }
                 var rbuf: u8[>..] = [];
@@ -1305,7 +1324,7 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
                     hub.threads[slot].current_turn_id.append(mid[..]);
                     let user_item = str("{\"id\":", value::quoted(mid)[..], ",\"ordinal\":", ord,
                         ",\"ts\":null,\"turnId\":", value::quoted(mid)[..],
-                        ",\"type\":\"user_message\",\"content\":[{\"type\":\"text\",\"text\":", value::quoted(text)[..], "}]}");
+                        ",\"type\":\"user_message\",\"content\":", blocks[..], "}");
                     push_item(hub, slot, ord, "", user_item[..]);
                     broadcast_thread_event(hub, slot, str("{\"type\":\"item_added\",\"item\":", user_item[..], "}")[..]);
                     send_text(sock, str("{\"id\":", id[..], ",\"result\":{}}"));
@@ -1340,7 +1359,7 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
             hub.threads[lidx].ordinal++;
             let uitem = str("{\"id\":", value::quoted(key)[..], ",\"ordinal\":", nseq,
                 ",\"ts\":null,\"turnId\":", value::quoted(key)[..],
-                ",\"type\":\"user_message\",\"content\":[{\"type\":\"text\",\"text\":", value::quoted(text)[..], "}]}");
+                ",\"type\":\"user_message\",\"content\":", blocks[..], "}");
             push_item(hub, lidx, nseq, "", uitem[..]);
             var arr: u8[>..] = [];
             format_items_array(hub, lidx, arr);
