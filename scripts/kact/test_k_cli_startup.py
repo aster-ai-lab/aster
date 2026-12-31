@@ -318,7 +318,7 @@ echo different-build
         self.assertEqual(trace.read_bytes(), b"--build-id\n")
         self.assertTrue(list((self.home / ".aster/sessions").glob(f"*/{target}/summary.json")))
 
-    def test_yolo_external_paths_are_scoped_and_respect_denials(self):
+    def test_external_paths_are_scoped_in_every_approval_mode(self):
         self.model.RequestHandlerClass = Playback
         self.model.debug = False
 
@@ -339,21 +339,21 @@ echo different-build
             with self.subTest(path=path):
                 args = dict(file_path=path)
                 self.assertNotIn(marker, invoke("read", args, "--permission-mode", "default"))
-                self.assertIn(marker, invoke("read", args))
-                self.assertIn(marker, invoke("read", args, "--yolo"))
+                self.assertNotIn(marker, invoke("read", args))
+                self.assertNotIn(marker, invoke("read", args, "--yolo"))
                 self.assertNotIn(marker, invoke("read", args, "--yolo", "--deny", "Read"))
                 self.assertNotIn(marker, invoke("read", args, "--yolo", "--deny", f"Read({source})"))
         reserved = folder / ".env"
         reserved.write_text(marker, encoding="utf-8")
         self.assertNotIn(marker, invoke("read", dict(file_path=str(reserved)), "--yolo"))
-        self.assertIn(source.name, invoke("ls", dict(path=str(folder)), "--yolo"))
-        self.assertIn(marker, invoke("search", dict(path=str(folder), mode="grep", query="outside-marker"), "--yolo"))
-        self.assertIn(marker, invoke("read", dict(files=[dict(path=str(source))]), "--yolo"))
+        self.assertNotIn(source.name, invoke("ls", dict(path=str(folder)), "--yolo"))
+        self.assertNotIn(marker, invoke("search", dict(path=str(folder), mode="grep", query="outside-marker"), "--yolo"))
+        self.assertNotIn(marker, invoke("read", dict(files=[dict(path=str(source))]), "--yolo"))
         (self.cwd / "internal.txt").write_text("InsideOnly123", encoding="utf-8")
         short = self.home / "x"
         short.mkdir()
         scoped = invoke("search", dict(path=str(short), mode="bm25", query="InsideOnly123"), "--yolo")
-        self.assertIn("Invalid search scope", scoped)
+        self.assertIn("workspace_boundary_escape", scoped)
         self.assertNotIn("internal.txt", scoped)
         dest = folder / "子目录" / "new.txt"
         args = dict(file_path=str(dest), content=marker)
@@ -362,5 +362,4 @@ echo different-build
         invoke("write", args, "--yolo", "--deny", "Write")
         self.assertFalse(dest.exists())
         result = invoke("write", args, "--permission-mode", "bypassPermissions")
-        self.assertTrue(dest.is_file(), result)
-        self.assertEqual(dest.read_text(encoding="utf-8"), marker)
+        self.assertFalse(dest.exists(), result)
