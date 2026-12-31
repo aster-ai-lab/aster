@@ -22,8 +22,7 @@ struct ConnectorSet {
 fn require_all_mcp(params: json::Node?, bad: bool&) -> bool {
     bad = false;
     let meta = json::member(params, "_meta");
-    let requested = json::member(params, "mcpServers");
-    let required = if requested && requested.first { true } else { false };
+    let required = false;
     if !meta || !value::is_object(meta) { return required; }
     var found = false;
     var flag = false;

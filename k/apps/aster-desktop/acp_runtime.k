@@ -205,6 +205,7 @@ fn build_acp_env(state: const u8[:], env_out: u8[>..]&, search: const u8[:] = ""
         }
         format(env_out, "ASTER_STRICT_ISOLATION=1\0");
     }
+    env_out.append("ASTER_SUMMARIZE_REFUSAL=1\0");
     var path_value: u8[>..] = [];
     if search.len > 0 { path_value.append(search); }
     else { desktopharness::augmented_path(path_value); }

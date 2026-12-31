@@ -67,7 +67,7 @@ def interact(client, cwd, env, mode, action, observed=None, observer=None, reque
     try:
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 28, 100, 0, 0))
         attrs = termios.tcgetattr(slave)
-        argv = [client, mode]
+        argv = [client, "--permission-mode", "default", mode]
         if action == "resume":
             argv.extend(["--resume", session_id] if session_id else ["--continue"])
         proc = subprocess.Popen(argv, cwd=cwd, env=env, stdin=slave, stdout=slave, stderr=slave,

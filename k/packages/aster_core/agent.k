@@ -783,7 +783,7 @@ fn drive_inner(run: const Run&, log: effects::Journal&, history: u8[>..]&, total
                     if !run.unattended { return "duplicate_pause"; }
                 }
 
-                else if refused == 2 && !run.unattended && policy::remaining_budget(limit, totals.calls) > 0 {
+                else if refused == 2 && !run.unattended && config::env_flag("ASTER_SUMMARIZE_REFUSAL") && policy::remaining_budget(limit, totals.calls) > 0 {
                     // Settle this batch before the final, tool-free response. Keep the original call budget.
                     summarize_refusal = true;
                     break;
