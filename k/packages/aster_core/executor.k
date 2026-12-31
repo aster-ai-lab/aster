@@ -61,7 +61,8 @@ fn shell(run: const agent::Run&, args: json::Node?, out: u8[>..]&, exit_status: 
     let argv = process::command_line(command);
     var raw: u8[>..] = [];
     var errors: u8[>..] = [];
-    let code = process::run(argv, run.workspace, "\n", timeout, 1048576, if sync::cancel_token_valid(child) { child } else { run.cancel }, raw, errors, run.owner, call_id);
+    let code = process::run(argv, run.workspace, "\n", timeout, 1048576,
+        if sync::cancel_token_valid(child) { child } else { run.cancel }, raw, errors, run.owner, call_id, "", true);
     if code == process::TIMED_OUT || code == process::CANCELLED {
         exit_status = code;
         out.append(if code == process::CANCELLED { "Command cancelled" } else { "Command timed out" });

@@ -160,7 +160,7 @@ fn observe(a: Assessment&, word: const u8[:], work: const u8[:], home: const u8[
             a.broad = a.broad || (broad_target(word) && !private_cleanup(work, home, word));
             a.root = a.root || protected_root(word);
         }
-        if a.tree && (a.root || (a.force && (a.broad || a.xargs))) { return "rm -rf with a broad or dynamic target"; }
+        if a.tree && (a.root || (a.force && (a.broad || a.xargs))) { return "rm -rf with a broad or dynamic target. Ask the user to verify the exact folder and move it to Trash or the Recycle Bin manually. Do not retry through another tool"; }
     } else if a.dd && starts_with(word, "of=") && device(word[3..]) { return "writing to a disk"; }
     else if a.kill && word == "-1" { return "signalling every process"; }
     else if a.interpreter && starts_with(word, "-") && contains(word, 'c') {

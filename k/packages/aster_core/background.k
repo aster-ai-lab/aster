@@ -67,7 +67,7 @@ fn supervise(entry: const Entry&, job: const Job&, observed: i64&, settled: bool
         return process::CANCELLED;
     }
     var child = owned_child::Handle { .. };
-    if !owned_child::start(child, process::command_line(entry.command), entry.workspace, process::environment(), "\n") {
+    if !owned_child::start(child, process::command_line(entry.command), entry.workspace, process::environment_with_augmented_path(), "\n") {
         settled = true; return -1;
     }
     defer { owned_child::close(child); }

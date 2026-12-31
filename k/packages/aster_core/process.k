@@ -30,6 +30,7 @@ fn environment(overrides: const u8[:] = "") -> u8[>..] {
         // Do not let a tool override reintroduce a credential or account home
         // after the ACP boundary has selected strict isolation.
         for entry in split(overrides, 0) {
+            if entry.len == 0 { continue; }
             let name, _, found = split_once(entry, '=');
             if !found || !config::strict_isolation_env_key(name) {
                 out.append(entry);
@@ -173,11 +174,13 @@ const CANCELLED = -3;
 const OUTPUT_LIMIT = -4;
 
 fn run(argv: const u8[:], cwd: const u8[:], input: const u8[:], timeout: i64, limit: i64, cancel: sync::CancelToken,
-       stdout: u8[>..]&, stderr: u8[>..]&, owner: i64 = -1, call_id: const u8[:] = "", overrides: const u8[:] = "") -> i64 {
+       stdout: u8[>..]&, stderr: u8[>..]&, owner: i64 = -1, call_id: const u8[:] = "", overrides: const u8[:] = "",
+       augment_path: bool = false) -> i64 {
     if timeout < 1 || timeout > 3600000 || limit < 1 || limit > 67108864 || argv.len == 0 || input.len == 0 { return -1; }
     if sync::cancel_token_is_canceled(cancel) { return CANCELLED; }
     var child = owned_child::Handle { .. };
-    if !owned_child::start(child, argv, cwd, environment(overrides), input) { return -1; }
+    let child_env = if augment_path { environment_with_augmented_path(overrides) } else { environment(overrides) };
+    if !owned_child::start(child, argv, cwd, child_env, input) { return -1; }
     defer { owned_child::close(child); }
     let began = clock_ns();
     var shown = 0;
