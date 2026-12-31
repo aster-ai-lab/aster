@@ -13,6 +13,7 @@ import unittest
 
 import replay
 import test_desktop_codex_probe as desktop
+from tool_contracts import Playback, Spec
 from toolchain import EXE
 
 
@@ -70,6 +71,120 @@ class DesktopReplay(unittest.TestCase):
                 self.assertEqual(event["data"]["thread"]["id"], thread)
                 return thread
         self.fail("missing thread.completed")
+
+    def test_repeated_read_explains_why_the_turn_stopped(self):
+        class Repeat(Playback):
+            def do_POST(self):
+                self.server.count += 1
+                self.server.sent = int(self.server.count > 8)
+                self.server.active = Spec(str(self.server.count), "read", {"file_path": "fixture.txt"})
+                super().do_POST()
+
+        self.model.RequestHandlerClass = Repeat
+        self.model.count, self.model.outputs, self.model.debug = 0, [], False
+        (self.workspace / "fixture.txt").write_text("stable\n", encoding="utf-8")
+        tid = self.send(2, "read fixture")
+        items = self.rpc(self.stream, 3, "threads.items", {"threadId": tid})["result"]["items"]
+        notice, = [i["text"] for i in items if i["type"] == "notice" and i["level"] == "error"]
+        self.assertIn("repeated tool calls", notice)
+        self.assertIn("different", notice)
+
+    def test_repeated_outside_writes_finish_with_text(self):
+        from test_k_fresh_review import ScriptedModel, tool_delta
+
+        target = self.root / "outside.txt"
+        summary = "授权目录后请手动重试。"
+
+        def next_response(request, index):
+            if index < 2:
+                return tool_delta([(str(index), "write", {
+                    "file_path": str(target), "content": str(index),
+                })]), "tool_calls"
+            return {"role": "assistant", "content": summary}, "stop"
+
+        self.model.RequestHandlerClass = ScriptedModel
+        self.model.next_response = next_response
+        tid = self.send(2, "write outside")
+        self.assertFalse(target.exists())
+        self.assertEqual(len(self.model.requests), 3)
+        final = self.model.requests[-1]
+        self.assertFalse(final.get("tools"))
+        results = [m["content"] for m in final["messages"] if m["role"] == "tool"]
+        self.assertEqual(sum("workspace_boundary_escape" in text for text in results), 2)
+        items = self.rpc(self.stream, 3, "threads.items", {"threadId": tid})["result"]["items"]
+        self.assertIn(summary, json.dumps(items, ensure_ascii=False))
+        self.assertFalse(any(i["type"] == "notice" and i["level"] == "error" for i in items))
+
+    @unittest.skipIf(os.name == "nt", "POSIX launcher for a two-turn ACP budget")
+    def test_repeated_outside_writes_explain_manual_recovery(self):
+        self.stream.close()
+        self.stop_host(self.host)
+        wrapper = self.root / "limited-acp"
+        wrapper.write_text(
+            f"#!/bin/sh\nexec {shlex.quote(self.env['ASTER_ACP_BIN'])} --max-turns 2 \"$@\"\n",
+            encoding="utf-8")
+        wrapper.chmod(0o700)
+        self.env["ASTER_ACP_BIN"] = str(wrapper)
+        self.connect()
+        target = self.root / "outside.txt"
+
+        class Repeat(Playback):
+            def do_POST(self):
+                self.server.count += 1
+                self.server.sent = int(self.server.count > 8)
+                self.server.active = Spec(str(self.server.count), "write", {
+                    "file_path": str(target), "content": str(self.server.count),
+                })
+                super().do_POST()
+
+        self.model.RequestHandlerClass = Repeat
+        self.model.count, self.model.outputs, self.model.debug = 0, [], False
+        tid = self.send(2, "write outside")
+        self.assertFalse(target.exists())
+        items = self.rpc(self.stream, 3, "threads.items", {"threadId": tid})["result"]["items"]
+        notice, = [i["text"] for i in items if i["type"] == "notice" and i["level"] == "error"]
+        self.assertIn("refusals", notice)
+        self.assertIn("manually", notice)
+        self.assertNotIn("Internal error", notice)
+
+    @unittest.skipIf(os.name == "nt", "POSIX inline interpreter command")
+    def test_yolo_inline_review_is_one_time(self):
+        self.model.RequestHandlerClass = Playback
+        marker = self.workspace / "consent"
+        command = """python3 -c 'open("consent","a").write("x")'"""
+        tid = None
+        previous = None
+        for key, decision in ((2, "allow-once"), (6, "reject-once")):
+            self.model.active = Spec(str(key), "bash", {"command": command})
+            self.model.sent, self.model.outputs, self.model.debug = 0, [], False
+            params = {"content": [{"type": "text", "text": f"review {key}"}]}
+            if tid:
+                params["threadId"] = tid
+            else:
+                params.update(agentId="aster", cwd=str(self.workspace), options={"mode": "yolo"})
+            reply = self.rpc(self.stream, key, "threads.send" if tid else "threads.start", params)
+            if not tid:
+                tid = reply["result"]["thread"]["id"]
+            for _ in range(100):
+                frame = desktop.read_frame(self.stream)
+                self.assertNotEqual(frame.get("event"), "thread.completed")
+                item = frame.get("data", {}).get("event", {}).get("item", {})
+                if item.get("type") == "request":
+                    break
+            self.assertEqual(item["detail"], command)
+            self.assertEqual(marker.exists(), previous is not None)
+            resolution = {"type": "selected", "optionId": "allow-once"}
+            if previous:
+                stale = self.rpc(self.stream, key+1, "threads.respond", dict(threadId=tid, requestId=previous, resolution=resolution))
+                self.assertIn("error", stale)
+            previous = item["requestId"]
+            resolution["optionId"] = decision
+            approved = self.rpc(self.stream, key+2, "threads.respond", dict(threadId=tid, requestId=previous, resolution=resolution))
+            self.assertIn("result", approved)
+            for _ in range(100):
+                if desktop.read_frame(self.stream).get("event") == "thread.completed":
+                    break
+            self.assertEqual(marker.read_text(), "x")
 
     def test_scheduled_once_dispatches_offline_and_does_not_replay(self):
         task = dict(id="", agentId="aster", cwd=str(self.workspace), title="自动提醒", prompt="Drink water",

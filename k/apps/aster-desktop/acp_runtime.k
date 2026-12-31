@@ -539,7 +539,12 @@ fn run_prompt_turn(slot: i64, peer: rpc::Peer&, session_id: const u8[:], prompt_
         if value::number(packet, "id", -1) == prompt_id {
             let err_node = json::member(packet, "error");
             let status = value::number(json::member(err_node, "data"), "http_status", -1);
-            let message = if status >= 400 && status <= 599 {
+            let detail = value::text(err_node, "data");
+            let message = if detail == "run.tool_refusal_cycle: duplicate_tool_call" {
+                str("Paused because repeated tool calls produced no new information. Check the last tool result and try a different input.")
+            } else if starts_with(detail, "run.tool_refusal_cycle:") {
+                str("Paused after repeated tool refusals. Check the last denied operation, provide the required input or complete that step manually, then resume.")
+            } else if status >= 400 && status <= 599 {
                 str("Model request failed (HTTP ", status, ").")
             } else { str(value::text(err_node, "message")) };
             let stop_reason = if err_node { "error" }

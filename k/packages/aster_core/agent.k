@@ -514,6 +514,7 @@ fn drive_inner(run: const Run&, log: effects::Journal&, history: u8[>..]&, total
     var malformed = 0;
     var recovered = false;
     var recovery = false;
+    var summarize_refusal = false;
     var duplicate_recovery = false;
     var shorter_reply = false;
     var retried_limit = false;
@@ -534,7 +535,7 @@ fn drive_inner(run: const Run&, log: effects::Journal&, history: u8[>..]&, total
         }
         var reply = model::Completion { .. };
         var retry_context: u8[>..] = [];
-        let finalize = stage == policy::FINALIZE;
+        let finalize = summarize_refusal || stage == policy::FINALIZE;
         let detached = shorter_reply || recovery || duplicate_recovery || screen.frame.len > 0 || stage == policy::SYNTHESIZE || finalize;
         if detached { retry_context.append(history[..]); }
         desktop::attach(screen, retry_context);
@@ -542,7 +543,9 @@ fn drive_inner(run: const Run&, log: effects::Journal&, history: u8[>..]&, total
             admission::add_user(retry_context, "[host output recovery] The previous response hit its output limit before any action in that response ran. Keep reasoning brief and take the next concrete step immediately. For large files use a short complete write, then append small chunks with mode=append and expected_offset equal to the verified file size in bytes. Do not repeat prior completed operations.");
             shorter_reply = false;
         }
-        if recovery {
+        if summarize_refusal {
+            admission::add_user(retry_context, "Tool use has stopped after repeated denials. In the user's language, explain which action was blocked, the reason from the tool results, what remains undone and how the user can proceed manually or grant access. Do not call tools or claim success.");
+        } else if recovery {
             admission::add_user(retry_context, "[host tool recovery] The action was refused before execution. Use a different authorized route or report the blocker. Do not retry the same action.");
         } else if duplicate_recovery {
             let advice = if duplicate_tool[..] == "read" {
@@ -553,9 +556,9 @@ fn drive_inner(run: const Run&, log: effects::Journal&, history: u8[>..]&, total
             admission::add_user(retry_context, str("[host duplicate recovery] Duplicate call skipped. ", advice,
                 " Continue the original task with a different authorized step, or answer from verified progress. No permission change is needed for this skip."));
         }
-        if finalize {
+        if finalize && !summarize_refusal {
             admission::add_user(retry_context, "Give the best supported answer now, including remaining uncertainty. Do not call tools.");
-        } else if stage == policy::SYNTHESIZE {
+        } else if !finalize && stage == policy::SYNTHESIZE {
             admission::add_user(retry_context, "Synthesize the findings now. Include evidence and remaining gaps. Only use another tool to resolve a specific unanswered question. Do not repeat completed exploration.");
         }
         var scoped_context: u8[>..] = [];
@@ -773,6 +776,11 @@ fn drive_inner(run: const Run&, log: effects::Journal&, history: u8[>..]&, total
                     if !run.unattended { return "duplicate_pause"; }
                 }
 
+                else if refused == 2 && !run.unattended && policy::remaining_budget(limit, totals.calls) > 0 {
+                    // Settle this batch before the final, tool-free response. Keep the original call budget.
+                    summarize_refusal = true;
+                    break;
+                }
                 else if refused == 2 { error.append(REFUSAL_CYCLE); }
                 else { error.append("run.tool_state_cycle: repeated workspace mutations returned to the same states."); }
                 return "error";
