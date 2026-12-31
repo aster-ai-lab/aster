@@ -173,6 +173,7 @@ fn refresh_peers(server: Server&, s: Session&, id: const u8[:]) {
     let token = sync::cancel_token_new();
     let request = mcp::Opening { slot: s.connectors, request: id, params: params[..], load: false,
         workspace: s.workspace[..], peers: peers[..], cancel: token };
+    server.groups[s.connectors].refreshing.clear();
     server.groups[s.connectors].refreshing.append(s.id[..]);
     server.groups[s.connectors].cancel = token;
     server.groups[s.connectors].thread = thread_spawn(mcp::handshake, copy(request));
@@ -188,6 +189,8 @@ fn finish_peers(server: Server&, cat: const config::Catalog&, event: const agent
     server.opening--;
     server.groups[index].thread = 0;
     if server.reader_done { return; }
+    let refresh = str(server.groups[index].refreshing[..]);
+    server.groups[index].refreshing.clear();
     var mdoc: json::Node[>..] = [];
     var mraw: u8[>..] = [];
     let mroot, merr = json::parse(event.metadata, mdoc, mraw);
@@ -195,10 +198,18 @@ fn finish_peers(server: Server&, cat: const config::Catalog&, event: const agent
     if merr.len == 0 && value::is_object(mroot) {
         failed = value::number(mroot, "failed", 0);
     } else if event.metadata.len > 0 {
+        if refresh.len > 0 {
+            let owner = find_session(server, refresh);
+            if owner >= 0 && server.sessions[owner].connectors == index { server.sessions[owner].prompt_id.clear(); }
+        }
         failure_object(event.key, -32603, "MCP discovery failed", "{\"server\":\"\",\"stage\":\"probe\",\"reason_code\":\"transport_failed\",\"retryable\":true}");
         return;
     }
     if failed > 0 && server.groups[index].strict {
+        if refresh.len > 0 {
+            let owner = find_session(server, refresh);
+            if owner >= 0 && server.sessions[owner].connectors == index { server.sessions[owner].prompt_id.clear(); }
+        }
         var detail = str("{\"server\":\"\",\"stage\":\"discovery\",\"reason_code\":\"transport_failed\",\"retryable\":false}");
         let failures = json::member(mroot, "failures");
         if failures && value::is_array(failures) && failures.first {
@@ -211,7 +222,14 @@ fn finish_peers(server: Server&, cat: const config::Catalog&, event: const agent
     var table: json::Node[>..] = [];
     var buf: u8[>..] = [];
     let params, err = json::parse(event.directory, table, buf);
-    if err.len > 0 { invalid(event.key, "Invalid session request"); return; }
+    if err.len > 0 {
+        if refresh.len > 0 {
+            let owner = find_session(server, refresh);
+            if owner >= 0 && server.sessions[owner].connectors == index { server.sessions[owner].prompt_id.clear(); }
+        }
+        invalid(event.key, "Invalid session request");
+        return;
+    }
     server.groups[index].degraded = failed > 0;
     var statuses_json: u8[>..] = [];
     if merr.len == 0 { value::write(statuses_json, json::member(mroot, "statuses")); }
@@ -230,8 +248,6 @@ fn finish_peers(server: Server&, cat: const config::Catalog&, event: const agent
     server.groups[index].start = server.remote.len;
     server.groups[index].size = catalog.len;
     server.remote.append(catalog[..]);
-    let refresh = str(server.groups[index].refreshing[..]);
-    server.groups[index].refreshing.clear();
     if refresh.len > 0 {
         let owner = find_session(server, refresh);
         if owner < 0 || server.sessions[owner].connectors != index {

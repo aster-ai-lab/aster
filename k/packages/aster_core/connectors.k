@@ -46,11 +46,10 @@ fn arguments(input: acl::Scanner&, out: u8[>..]&) -> bool {
 }
 
 fn parse_detail(input: acl::Scanner&, name: const u8[:], host: bool, list: Declaration[>..]&, field_error: u8[>..]&) -> bool {
-    if name.len == 0 || name.len > 128 || list.len >= 64 {
+    if !identifier(name) || list.len >= 64 {
         field_error.append("name");
         return false;
     }
-    for c in name { if !ascii::is_alnum(c) && !contains("_.-", c) { field_error.append("name"); return false; } }
     var program: u8[>..] = [];
     var args: u8[>..] = [];
     var transport: u8[>..] = [];

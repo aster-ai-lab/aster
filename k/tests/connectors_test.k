@@ -33,7 +33,8 @@ fn test_connector_headers_and_arguments() {
         """[{"name":"a","type":"http","url":"https://a.invalid","command":"tool"}]""",
         """[{"name":"a","type":"http","url":"https://a.invalid","_meta":{"aster/toolTimeoutSecs":0}}]""",
         """[{"name":"a","type":"http","url":"https://a.invalid","headers":[{"name":"X","value":"\nInjected"}]}]""",
-        """[{"name":"a","type":"http","url":"https://a.invalid","headers":[{"name":"X","value":"one"},{"name":"x","value":"two"}]}]"""
+        """[{"name":"a","type":"http","url":"https://a.invalid","headers":[{"name":"X","value":"one"},{"name":"x","value":"two"}]}]""",
+        """[{"name":"foo__bar","command":"tool"}]"""
     ] {
         var nodes: json::Node[>..] = [];
         var data: u8[>..] = [];

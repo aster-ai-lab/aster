@@ -900,7 +900,15 @@ fn run_bound(run: const Run&, log: effects::Journal&, history: u8[>..]&, totals:
             } else { stop = str("cancelled"); }
         }
         if stop[..] == "error" {
-            if !goal::settle(run, log, progress, totals, true) { detail.append(" Could not settle the interrupted goal."); }
+            var delta = totals;
+            delta.calls -= baseline.calls;
+            delta.input -= baseline.input;
+            delta.output -= baseline.output;
+            delta.cached -= baseline.cached;
+            delta.cache_written -= baseline.cache_written;
+            delta.cache_reports -= baseline.cache_reports;
+            delta.write_reports -= baseline.write_reports;
+            if !goal::settle(run, log, progress, delta, true) { detail.append(" Could not settle the interrupted goal."); }
             post(Event { kind: ERROR, owner: run.owner, data: detail[..], usage: totals, .. });
             return;
         }

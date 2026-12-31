@@ -110,6 +110,7 @@ fn test_strict_account_isolation_filters_tool_environment() {
     assert(find(child_env[..], "OPENAI_API_KEY=") < 0);
     assert(find(child_env[..], "HOME=/isolated-state\0") >= 0);
     assert(find(child_env[..], "USERPROFILE=/isolated-state\0") >= 0);
+    assert(find(child_env[..], "/host-home") < 0);
     assert(find(child_env[..], "LANG=zh-CN\0") >= 0);
 }
 

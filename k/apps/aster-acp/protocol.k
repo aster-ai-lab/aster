@@ -533,6 +533,9 @@ fn open_session(server: Server&, cat: const config::Catalog&, id: const u8[:], p
     s.confirmation_sec = timing(meta, "aster/confirmationTimeoutSecs", server.timeout_sec);
     s.mode = posture(meta, if server.unattended || (server.default_yolo && requirements_allow_yolo()) { 3 } else { 0 });
     if s.mode < 0 || s.confirmation_sec < 0 { invalid(id, "Invalid permission posture or timeout"); return; }
+    if s.mode == 3 && !server.unattended && !requirements_allow_yolo() {
+        invalid(id, "YOLO permission posture is disabled by requirements"); return;
+    }
     s.model = if server.switched_model >= 0 { server.switched_model } else { cat.current };
     if !load { s.effort = server.effort; }
     if !config::effort_meta(s.effort, meta) { invalid(id, "Unsupported reasoning effort"); return; }

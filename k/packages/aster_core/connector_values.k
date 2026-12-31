@@ -13,7 +13,7 @@ struct Pair {
 }
 
 fn identifier(name: const u8[:]) -> bool {
-    if name.len == 0 || name.len > 128 { return false; }
+    if name.len == 0 || name.len > 128 || find(name, "__") >= 0 { return false; }
     for ch in name { if !ascii::is_alnum(ch) && !contains("_.-", ch) { return false; } }
     return true;
 }

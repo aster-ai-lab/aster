@@ -39,6 +39,9 @@ fn prompt(server: Server&, cat: const config::Catalog&, index: i64, id: const u8
     if prompt_id.len > s.prompt_id.cap || id.len > s.request_id.cap { invalid(id, "Request identity is too long"); return; }
     let requested = posture(meta, s.mode);
     if requested < 0 { invalid(id, "Invalid permission posture"); return; }
+    if requested == 3 && !server.unattended && !requirements_allow_yolo() {
+        invalid(id, "YOLO permission posture is disabled by requirements"); return;
+    }
     let timeout = timing(meta, "aster/confirmationTimeoutSecs", s.confirmation_sec);
     if timeout < 0 { invalid(id, "Invalid confirmation timeout"); return; }
     var text: u8[>..] = [];
@@ -263,6 +266,9 @@ fn session_method(server: Server&, cat: const config::Catalog&, index: i64, id: 
         let mode = mode_code(name);
         if wire::enabled && !extension && mode < 0 { send_result(id, "{}"); return; }
         if mode < 0 { invalid(id, str("unknown permission posture ", value::quoted(name)[..], "; expected one of: default, plan, auto, yolo")); return; }
+        if mode == 3 && !server.unattended && !requirements_allow_yolo() {
+            invalid(id, "YOLO permission posture is disabled by requirements"); return;
+        }
         // A worker keeps the copy admitted at launch. Changes here affect
         // only subsequent turns, including a prompt waiting in the FIFO.
         if s.source_review { invalid(id, "Cannot replace this session's permission policy"); return; }

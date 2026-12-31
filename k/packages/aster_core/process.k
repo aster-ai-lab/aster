@@ -78,7 +78,11 @@ fn augmented_path(out: u8[>..]&) {
     var configured: u8[>..] = [];
     if env("PATH", configured) { out.append(configured[..]); }
     var home: u8[>..] = [];
-    if !env("HOME", home) { env("USERPROFILE", home); }
+    if config::env_flag("ASTER_STRICT_ISOLATION") {
+        env("ASTER_HOME", home);
+    } else if !env("HOME", home) {
+        env("USERPROFILE", home);
+    }
     if home.len > 0 {
         for relative in [".local/bin", ".bun/bin", ".npm-global/bin", ".cargo/bin",
                          "AppData/Roaming/npm", "AppData/Local/pnpm"] {
