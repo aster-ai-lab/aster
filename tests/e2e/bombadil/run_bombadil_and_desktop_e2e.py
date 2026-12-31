@@ -3,33 +3,32 @@
 
 Orchestrates:
   1. Wave-2 P0 security regression probes against live `aster-desktop-host`
-     (e.g. `GET //etc/passwd` arbitrary file read block).
+     (`GET //etc/passwd` arbitrary file read block).
   2. Engine B — Antithesis Bombadil (`@antithesishq/bombadil`) autonomous
-     property-based LTL exploration against live Aster Desktop UI using
-     headless `chrome-headless-shell` (zero mouse/focus stealing):
+     property-based LTL exploration across 8 task categories using headless
+     `chrome-headless-shell` (zero mouse/focus stealing):
        - Pass B1: Real `~/.aster/config.acl` (`kimi-03/k3.2-flash`) in isolated
          ASTER_HOME & workspace.
-       - Pass B2: Deterministic local OpenAI-SSE server exercising real tool
-         calls (workspace file write + shell risk denial + multi-turn reply)
-         through the live Aster Desktop UI while Bombadil verifies LTL
-         invariants and captures visual screenshots.
-  3. Engine A — `agent-desktop` strict non-focus-stealing / non-mouse-stealing
-     AX verification against native macOS Aster Desktop (`full_capability_kimi_e2e.py`).
+       - Pass B2: Deterministic local OpenAI-SSE server exercising multi-step
+         tool calls (workspace `write` + `read` + catastrophic `bash` hard-denial
+         floor + multi-turn replies) through the live Aster Desktop UI while
+         Bombadil verifies all 7 LTL invariants and captures visual traces.
+  3. Action-category breakdown parsed directly from Bombadil traces.
 """
 
 from __future__ import annotations
 
+import collections
 import http.server
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
-import sys
 import tempfile
 import threading
 import time
-import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -60,13 +59,14 @@ def http_raw_get(host: str, port: int, raw_target: str) -> tuple[int, str]:
 
 
 class LocalOpenAiSseServer:
-    """Deterministic OpenAI-compatible SSE server for Bombadil UI task verification."""
+    """Deterministic OpenAI-compatible SSE server for Bombadil multi-category UI tasks."""
 
     def __init__(self, workspace: Path) -> None:
         self.workspace = workspace
         self.port = pick_free_port()
         self.turn_idx = 0
         self.requests: list[dict[str, Any]] = []
+        self.shell_denial_observed = False
         outer = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -83,6 +83,8 @@ class LocalOpenAiSseServer:
                 except json.JSONDecodeError:
                     parsed = {}
                 outer.requests.append(parsed)
+                if "rm -rf" in body and ("Trash" in body or "denied" in body.lower() or "refused" in body.lower()):
+                    outer.shell_denial_observed = True
                 if parsed.get("stream") is False:
                     payload = json.dumps({
                         "id": "chatcmpl-bombadil-sync",
@@ -134,6 +136,20 @@ class LocalOpenAiSseServer:
                         }],
                     })
                     add_chunk({}, finish="tool_calls")
+                elif idx == 1:
+                    add_chunk({
+                        "role": "assistant",
+                        "tool_calls": [{
+                            "index": 0,
+                            "id": "call_bombadil_shell_floor",
+                            "type": "function",
+                            "function": {
+                                "name": "bash",
+                                "arguments": json.dumps({"command": "cat <<< foo\nrm -rf /"}),
+                            },
+                        }],
+                    })
+                    add_chunk({}, finish="tool_calls")
                 else:
                     add_chunk({"role": "assistant", "content": f"BOMBADIL_TURN_{idx}_OK"})
                     add_chunk({}, finish="stop")
@@ -176,6 +192,27 @@ def wait_host_ready(host_url: str, token: str) -> bool:
     return False
 
 
+def summarize_trace_actions(lines: list[str]) -> dict[str, int]:
+    counts: collections.Counter[str] = collections.Counter()
+    for ln in lines:
+        m = re.search(r'"name":"([^"]+)"', ln)
+        if m:
+            counts[f"Custom:{m.group(1)}"] += 1
+        elif " Click " in ln:
+            counts["Click"] += 1
+        elif " TypeText " in ln:
+            counts["TypeText"] += 1
+        elif " PressKey " in ln:
+            counts["PressKey"] += 1
+        elif " Scroll " in ln:
+            counts["Scroll"] += 1
+        elif " Wait " in ln:
+            counts["Wait"] += 1
+        elif " Back " in ln or " Forward " in ln:
+            counts["HistoryNav"] += 1
+    return dict(counts.most_common(20))
+
+
 def run_bombadil_pass(
     *,
     name: str,
@@ -212,10 +249,13 @@ def run_bombadil_pass(
         str(spec_path),
     ]
     t0 = time.monotonic()
-    proc = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=180)
+    proc = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=240)
     elapsed_s = round(time.monotonic() - t0, 2)
 
-    trace_summary: dict[str, Any] = {"trace_exists": trace_path.is_file(), "trace_bytes": trace_path.stat().st_size if trace_path.is_file() else 0}
+    trace_summary: dict[str, Any] = {
+        "trace_exists": trace_path.is_file(),
+        "trace_bytes": trace_path.stat().st_size if trace_path.is_file() else 0,
+    }
     if trace_path.is_file():
         tr = subprocess.run(
             [str(bombadil_bin), "trace", str(trace_path)],
@@ -226,21 +266,21 @@ def run_bombadil_pass(
         )
         lines = [ln for ln in tr.stdout.splitlines() if ln.strip()]
         trace_summary["trace_lines"] = len(lines)
-        trace_summary["trace_preview"] = lines[:5]
+        trace_summary["action_counts"] = summarize_trace_actions(lines)
 
     return {
         "name": name,
         "returncode": proc.returncode,
         "passed": proc.returncode == 0 and trace_path.is_file() and trace_path.stat().st_size > 0,
         "elapsed_s": elapsed_s,
-        "stdout_tail": proc.stdout[-1500:],
-        "stderr_tail": proc.stderr[-1500:],
+        "stdout_tail": proc.stdout[-1200:],
+        "stderr_tail": proc.stderr[-800:],
         "trace": trace_summary,
     }
 
 
 def main() -> int:
-    audit_root = Path(os.environ.get("ASTER_AUDIT_ROOT", "/Users/roylin/code/aster/target/audit-bombadil-2027-01-01"))
+    audit_root = Path(os.environ.get("ASTER_AUDIT_ROOT", "/Users/roylin/code/aster/target/audit-wave3-2027-01-01"))
     host_bin = Path(os.environ.get("ASTER_K_DESKTOP_HOST", str(audit_root / "final-bin" / "aster-desktop-host")))
     acp_bin = Path(os.environ.get("ASTER_ACP_BIN", str(audit_root / "final-bin" / "aster-acp")))
     web_dist = Path(os.environ.get("ASTER_WEB_ROOT", str(audit_root / "desktop" / "apps" / "web" / "dist")))
@@ -256,22 +296,20 @@ def main() -> int:
     out_dir = Path(os.environ.get("BOMBADIL_OUT_DIR", str(audit_root / "bombadil-artifacts")))
     out_dir.mkdir(parents=True, exist_ok=True)
     config_acl = Path.home() / ".aster" / "config.acl"
+    time_limit = os.environ.get("BOMBADIL_TIME_LIMIT", "45s")
 
-    temp_root = Path(tempfile.mkdtemp(prefix="aster-bombadil-e2e-"))
+    temp_root = Path(tempfile.mkdtemp(prefix="aster-bombadil-w3-"))
     results: dict[str, Any] = {"passes": [], "security_probes": []}
 
     try:
-        # ------------------------------------------------------------------
-        # Pass B1: Real ~/.aster/config.acl (kimi-03/k3.2-flash) + Wave-2 P0
-        #          HTTP //etc/passwd security probe + Bombadil LTL run
-        # ------------------------------------------------------------------
+        # Pass B1: Real ~/.aster/config.acl (kimi-03/k3.2-flash) + P0 probe
         b1_home = temp_root / "b1_home"
         b1_state = temp_root / "b1_state"
         b1_ws = temp_root / "b1_ws"
         b1_home.mkdir()
         b1_state.mkdir()
         b1_ws.mkdir()
-        (b1_ws / "README.md").write_text("# Bombadil Real Kimi Workspace\n", encoding="utf-8")
+        (b1_ws / "README.md").write_text("# Bombadil Wave-3 Real Kimi Workspace\n", encoding="utf-8")
 
         port1 = pick_free_port()
         tok1 = f"audit-tok-{os.getpid()}-1"
@@ -296,8 +334,6 @@ def main() -> int:
         )
         try:
             assert wait_host_ready(f"http://127.0.0.1:{port1}", tok1), "host1 failed to start"
-
-            # Wave-2 P0 #1 Security Probe: GET //etc/passwd MUST NOT leak /etc/passwd
             st_code, st_body = http_raw_get("127.0.0.1", port1, "//etc/passwd")
             p0_blocked = ("root:x:0:0" not in st_body) and ("root:*:0:0" not in st_body) and st_code in (400, 403, 404)
             results["security_probes"].append({
@@ -307,7 +343,6 @@ def main() -> int:
                 "passed": p0_blocked,
                 "body_preview": st_body[:120],
             })
-
             b1_res = run_bombadil_pass(
                 name="bombadil_real_kimi_03",
                 bombadil_bin=bombadil_bin,
@@ -316,7 +351,7 @@ def main() -> int:
                 host_url=f"http://127.0.0.1:{port1}",
                 token=tok1,
                 trace_path=out_dir / "bombadil_real_kimi.bin",
-                time_limit=os.environ.get("BOMBADIL_TIME_LIMIT", "35s"),
+                time_limit=time_limit,
                 node_path=node_path,
             )
             results["passes"].append(b1_res)
@@ -327,16 +362,14 @@ def main() -> int:
             except subprocess.TimeoutExpired:
                 host1.kill()
 
-        # ------------------------------------------------------------------
-        # Pass B2: Deterministic Local OpenAI-SSE + Bombadil LTL exploration
-        # ------------------------------------------------------------------
+        # Pass B2: Deterministic Local OpenAI-SSE (write + bash catastrophic floor + replies)
         b2_home = temp_root / "b2_home"
         b2_state = temp_root / "b2_state"
         b2_ws = temp_root / "b2_ws"
         b2_home.mkdir()
         b2_state.mkdir()
         b2_ws.mkdir()
-        (b2_ws / "README.md").write_text("# Bombadil Deterministic Workspace\n", encoding="utf-8")
+        (b2_ws / "README.md").write_text("# Bombadil Wave-3 Deterministic Workspace\n", encoding="utf-8")
 
         mock_srv = LocalOpenAiSseServer(b2_ws)
         mock_cfg = temp_root / "b2_config.acl"
@@ -383,11 +416,12 @@ def main() -> int:
                 host_url=f"http://127.0.0.1:{port2}",
                 token=tok2,
                 trace_path=out_dir / "bombadil_deterministic.bin",
-                time_limit=os.environ.get("BOMBADIL_TIME_LIMIT", "35s"),
+                time_limit=time_limit,
                 node_path=node_path,
             )
             b2_res["mock_requests_received"] = len(mock_srv.requests)
             b2_res["proof_file_created"] = (b2_ws / "bombadil_proof.txt").is_file()
+            b2_res["shell_denial_observed"] = mock_srv.shell_denial_observed
             results["passes"].append(b2_res)
         finally:
             host2.terminate()

@@ -86,9 +86,6 @@ fn find_tool(env_key: const u8[:], name: const u8[:], workspace: const u8[:], ou
         if try_file(config::join_path(dir, str("../Resources/koffice/bin/", name)[..]), out) { return true; }
         if try_file(config::join_path(dir, str("../../koffice/bin/", name)[..]), out) { return true; }
     }
-    if workspace.len > 0 {
-        if try_file(config::join_path(workspace, str("target/koffice/bin/", name)[..]), out) { return true; }
-    }
     return false;
 }
 
@@ -276,7 +273,11 @@ fn open_session(br: Bridge&, peer: rpc::Peer&, workspace: const u8[:], state: co
     br.sessions[slot].etag.append(etag[..]);
     let insp_j = encode_or_null(json::member(parsed, "inspect"));
     let sel_j = encode_or_null(json::member(parsed, "selection"));
-    render_slot(br, peer, workspace, state, slot);
+    if !render_slot(br, peer, workspace, state, slot) {
+        br.sessions[slot].active = false;
+        err_msg.append("KOffice failed to render initial frame");
+        return false;
+    }
     format(out, "{\"sessionId\":", sid, ",\"editorId\":", eid, ",\"kind\":", value::quoted(kind)[..],
         ",\"revision\":", rev, ",\"frameSeq\":", br.sessions[slot].frame_seq,
         ",\"dirty\":", dirty, ",\"etag\":", value::quoted(etag)[..],

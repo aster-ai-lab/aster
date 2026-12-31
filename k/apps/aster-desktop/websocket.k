@@ -2333,7 +2333,7 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
     }
     if method == "workspace.readFile" {
         var out: u8[>..] = [];
-        if desktopdata::workspace_file(value::text(params, "path"), value::text(params, "cwd"), workspace, out) {
+        if desktopdata::workspace_file(value::text(params, "path"), value::text(params, "cwd"), workspace, out, state) {
             send_text(sock, str("{\"id\":", id[..], ",\"result\":", out[..], "}"));
         } else {
             send_text(sock, str("{\"id\":", id[..], ",\"error\":{\"code\":\"bad_request\",\"message\":\"File unavailable\"}}"));
@@ -2341,7 +2341,7 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
         return;
     }
     if method == "workspace.saveFile" {
-        if desktopdata::workspace_save(params, workspace) {
+        if desktopdata::workspace_save(params, workspace, state) {
             send_text(sock, str("{\"id\":", id[..], ",\"result\":{}}"));
             broadcast_all(hub, "{\"event\":\"workspace.changed\",\"data\":{}}");
         } else {
@@ -2350,7 +2350,7 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
         return;
     }
     if method == "workspace.entry" {
-        if desktopdata::workspace_entry(params, workspace) {
+        if desktopdata::workspace_entry(params, workspace, state) {
             send_text(sock, str("{\"id\":", id[..], ",\"result\":{}}"));
             broadcast_all(hub, "{\"event\":\"workspace.changed\",\"data\":{}}");
         } else {

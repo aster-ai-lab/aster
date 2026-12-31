@@ -17,8 +17,6 @@ export { noUncaughtExceptions, noUnhandledPromiseRejections };
 // State Extractors
 // ---------------------------------------------------------------------------
 
-const bodyText = extract((state) => state.document.body?.innerText ?? "");
-
 const authGateVisible = extract((state) => {
   const txt = state.document.body?.innerText ?? "";
   return txt.includes("请重新打开 Aster") || txt.includes("请打开 aster-client serve");
@@ -33,7 +31,6 @@ const hasBlankScreen = extract((state) => {
 
 const secretLeakDetected = extract((state) => {
   const txt = state.document.body?.innerText ?? "";
-  // Never leak provider API keys or desktop bearer tokens into visible UI text
   return (
     /sk-[A-Za-z0-9_-]{20,}/.test(txt) ||
     /audit-tok-\d+-\d+/.test(txt) ||
@@ -53,7 +50,6 @@ const scheduledModalDefaultsToYolo = extract((state) => {
   if (!dialog) return false;
   const txt = dialog.textContent ?? "";
   if (!txt.includes("定时任务")) return false;
-  // Check if any selected/checked control inside the modal defaults to YOLO without user click
   const checkedYolo = dialog.querySelector(
     'input[type="checkbox"][aria-label*="YOLO"]:checked, input[type="radio"][value="yolo"]:checked'
   );
@@ -74,6 +70,16 @@ const hasScheduledCreateBtn = extract((state) => {
 
 const hasComposer = extract((state) => {
   return state.document.querySelector("textarea") !== null;
+});
+
+const hasConnectorRefreshBtn = extract((state) => {
+  const txt = state.document.body?.innerText ?? "";
+  return txt.includes("连接器") && state.document.querySelector("button") !== null;
+});
+
+const hasSkillsTabs = extract((state) => {
+  const txt = state.document.body?.innerText ?? "";
+  return txt.includes("技能") && (txt.includes("已安装") || txt.includes("市场"));
 });
 
 // ---------------------------------------------------------------------------
@@ -97,7 +103,7 @@ export const streamingEventuallySettles = always(() =>
 );
 
 // ---------------------------------------------------------------------------
-// Custom Behavioral Actions for Diverse Aster Desktop Task Categories
+// Custom Behavioral Actions Covering All 8 Aster Desktop Task Categories
 // ---------------------------------------------------------------------------
 
 const clickSidebarNav = registerCustomAction(
@@ -106,6 +112,17 @@ const clickSidebarNav = registerCustomAction(
     const buttons = Array.from(doc.querySelectorAll("button"));
     const target = buttons.find((b) => (b.textContent ?? "").trim() === label);
     if (target) {
+      target.click();
+    }
+  }
+);
+
+const clickButtonContaining = registerCustomAction(
+  "clickButtonContaining",
+  async (doc: Document, _win: Window, text: string) => {
+    const buttons = Array.from(doc.querySelectorAll("button"));
+    const target = buttons.find((b) => (b.textContent ?? "").includes(text));
+    if (target && !target.disabled) {
       target.click();
     }
   }
@@ -140,7 +157,8 @@ const closeDialogIfOpen = registerCustomAction(
 
 const submitComposerTask = registerCustomAction(
   "submitComposerTask",
-  async (doc: Document, win: Window, promptText: string) => {
+  async (doc: Document, win: Window, category: string, promptText: string) => {
+    void category;
     const ta = doc.querySelector("textarea") as HTMLTextAreaElement | null;
     if (!ta) return;
     const proto = win.HTMLTextAreaElement?.prototype;
@@ -166,11 +184,13 @@ const submitComposerTask = registerCustomAction(
   }
 );
 
-const TASK_PROMPTS = [
-  "Reply with a single word: OK",
-  "List the files in this workspace using read-only tools",
-  "Write a short proof file named bombadil_proof.txt in the workspace",
-  "/clear",
+const TASK_PROMPTS: [string, string][] = [
+  ["qa", "Reply with a single word: OK"],
+  ["file_write", "Write a proof file named bombadil_proof.txt in the workspace"],
+  ["file_read_edit", "Read README.md and append a verified line to bombadil_proof.txt"],
+  ["shell_security", "Check workspace files and verify catastrophic shell floor"],
+  ["slash_compact", "/compact"],
+  ["slash_clear", "/clear"],
 ];
 
 let promptCursor = 0;
@@ -187,16 +207,23 @@ const asterDomainActions = actions(() => {
   } else if (hasScheduledCreateBtn.current) {
     list.push(openScheduledTaskModal());
   }
+  if (hasSkillsTabs.current) {
+    list.push(clickButtonContaining("已安装"));
+    list.push(clickButtonContaining("市场"));
+  }
+  if (hasConnectorRefreshBtn.current) {
+    list.push(clickButtonContaining("已安装"));
+  }
   if (hasComposer.current && !isStreaming.current && promptCursor < TASK_PROMPTS.length) {
-    const nextPrompt = TASK_PROMPTS[promptCursor % TASK_PROMPTS.length];
+    const [cat, promptText] = TASK_PROMPTS[promptCursor];
     promptCursor++;
-    list.push(submitComposerTask(nextPrompt));
+    list.push(submitComposerTask(cat, promptText));
   }
   return list;
 });
 
 export const generator = weighted([
-  [4, asterDomainActions],
+  [5, asterDomainActions],
   [2, defaultActions],
   [1, "Wait"],
 ]);

@@ -32,7 +32,9 @@ fn delete_session(server: Server&, id: const u8[:], params: json::Node?, sid: co
     var workspace: u8[>..] = [];
     let candidate = if index >= 0 && !json::member(params, "cwd") { server.sessions[index].workspace[..] } else { value::text(params, "cwd") };
     if candidate.len == 0 || !config::clean(candidate) || !realpath(candidate, workspace) || !is_dir(workspace) || workspace.len > 3800 { invalid(id, "Invalid workspace"); return; }
-    if index >= 0 && (server.sessions[index].active || server.sessions[index].family.children.len > 0 || server.sessions[index].workspace[..] != workspace[..]) {
+    if index >= 0 && (server.sessions[index].active || server.sessions[index].maintenance != 0 ||
+            server.sessions[index].family.children.len > 0 || history_booking(server, sid) ||
+            server.sessions[index].workspace[..] != workspace[..]) {
         invalid(id, "Session busy or outside requested workspace");
         return;
     }

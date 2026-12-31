@@ -322,15 +322,21 @@ fn pair(state: const u8[:], body: const u8[:], session: u8[>..]&, message: u8[>.
     var devices: u8[>..] = [];
     devices.append("[");
     var first = true;
+    var count: i64 = 0;
     let existing = json::member(record, "devices");
     if existing && value::is_array(existing) {
         json::each(existing) { device =>
             if value::text(device, "id") != id[..] {
                 if !first { devices.push(','); }
                 first = false;
+                count++;
                 devices.append(value::encode(device));
             }
         }
+    }
+    if count >= 64 {
+        message.append("Paired device limit reached (max 64); revoke an old device first");
+        return false;
     }
     if !first { devices.push(','); }
     format(devices, "{\"id\":", value::quoted(id[..])[..], ",\"name\":", value::quoted(name)[..],
@@ -339,6 +345,10 @@ fn pair(state: const u8[:], body: const u8[:], session: u8[>..]&, message: u8[>.
     let next = str("{\"enabled\":true,\"lan\":true,\"port\":", value::number(record, "port", 0),
         ",\"lanIp\":", value::quoted(value::text(record, "lanIp"))[..],
         ",\"pairing\":null,\"devices\":", devices[..], "}");
+    if next.len > 65536 {
+        message.append("Remote pairing state exceeds 64 KiB limit");
+        return false;
+    }
     if !save(state, next) { message.append("Unable to save paired device"); return false; }
     format(session, id[..], ".", token[..]);
     return true;

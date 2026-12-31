@@ -68,15 +68,16 @@ fn first_user_message_from_items(dir: const u8[:], out: u8[>..]&) {
     if !value::is_array(parsed) { return; }
     json::each(parsed) { item =>
         if out.len > 0 { return; }
-        if value::text(item, "type") != "user_message" { return; }
-        let content = json::member(item, "content");
-        guard content else { return; }
-        if !value::is_array(content) { return; }
-        json::each(content) { part =>
-            if out.len > 0 { return; }
-            if value::text(part, "type") == "text" {
-                let text = value::text(part, "text");
-                if text.len > 0 { default_title_from_text(text, out); }
+        if value::text(item, "type") == "user_message" {
+            let content = json::member(item, "content");
+            if content && value::is_array(content) {
+                json::each(content) { part =>
+                    if out.len > 0 { return; }
+                    if value::text(part, "type") == "text" {
+                        let text = value::text(part, "text");
+                        if text.len > 0 { default_title_from_text(text, out); }
+                    }
+                }
             }
         }
     }
@@ -213,38 +214,39 @@ fn append_listed_store(scan_state: const u8[:], cwd: const u8[:], state: const u
     json::each(entries) { item =>
         let native = value::text(item, "id");
         let needle = str("|", native, "|");
-        if native.len == 0 || find(seen_ids, needle[..]) >= 0 { return; }
-        seen_ids.append(needle[..]);
-        if !first { out.push(','); }
-        first = false;
-        let updated = epoch_ms(item, "updatedAt");
-        var dir: u8[>..] = [];
-        var archived = false;
-        var pinned = false;
-        var custom_title: u8[>..] = [];
-        if locate_session_dir(state, cwd, native, dir) {
-            thread_flags(dir, archived, pinned);
-            thread_title(dir, custom_title);
+        if native.len > 0 && find(seen_ids, needle[..]) < 0 {
+            seen_ids.append(needle[..]);
+            if !first { out.push(','); }
+            first = false;
+            let updated = epoch_ms(item, "updatedAt");
+            var dir: u8[>..] = [];
+            var archived = false;
+            var pinned = false;
+            var custom_title: u8[>..] = [];
+            if locate_session_dir(state, cwd, native, dir) {
+                thread_flags(dir, archived, pinned);
+                thread_title(dir, custom_title);
+            }
+            let prompt = value::text(item, "firstPrompt");
+            let item_summary = value::text(item, "summary");
+            var fallback_title: u8[>..] = [];
+            if custom_title.len == 0 && item_summary.len == 0 && prompt.len > 0 {
+                default_title_from_text(prompt, fallback_title);
+            }
+            let summary_title = if custom_title.len > 0 { custom_title[..] }
+                else if item_summary.len > 0 { item_summary }
+                else if fallback_title.len > 0 { fallback_title[..] }
+                else { "" };
+            format(out, "{\"id\":", value::quoted(str("aster:", native))[..],
+                ",\"agentId\":\"aster\",\"nativeId\":", value::quoted(native)[..],
+                ",\"title\":", value::quoted(summary_title)[..],
+                ",\"preview\":", value::quoted(if prompt.len > 0 { prompt } else { summary_title })[..],
+                ",\"cwd\":", value::quoted(cwd)[..], ",\"createdAt\":null,\"updatedAt\":", updated,
+                ",\"source\":\"aster\",\"origin\":null,\"status\":\"idle\",\"live\":false,\"resumable\":true,",
+                "\"parent\":null,\"childCount\":0,\"model\":null,\"archived\":", archived, ",\"pinned\":", pinned, ",\"internal\":false,\"unseenFailureId\":null,");
+            format(out, "\"firstPrompt\":", value::quoted(prompt)[..],
+                ",\"numMessages\":", value::number(item, "numMessages"), "}");
         }
-        let prompt = value::text(item, "firstPrompt");
-        let item_summary = value::text(item, "summary");
-        var fallback_title: u8[>..] = [];
-        if custom_title.len == 0 && item_summary.len == 0 && prompt.len > 0 {
-            default_title_from_text(prompt, fallback_title);
-        }
-        let summary_title = if custom_title.len > 0 { custom_title[..] }
-            else if item_summary.len > 0 { item_summary }
-            else if fallback_title.len > 0 { fallback_title[..] }
-            else { "" };
-        format(out, "{\"id\":", value::quoted(str("aster:", native))[..],
-            ",\"agentId\":\"aster\",\"nativeId\":", value::quoted(native)[..],
-            ",\"title\":", value::quoted(summary_title)[..],
-            ",\"preview\":", value::quoted(if prompt.len > 0 { prompt } else { summary_title })[..],
-            ",\"cwd\":", value::quoted(cwd)[..], ",\"createdAt\":null,\"updatedAt\":", updated,
-            ",\"source\":\"aster\",\"origin\":null,\"status\":\"idle\",\"live\":false,\"resumable\":true,",
-            "\"parent\":null,\"childCount\":0,\"model\":null,\"archived\":", archived, ",\"pinned\":", pinned, ",\"internal\":false,\"unseenFailureId\":null,");
-        format(out, "\"firstPrompt\":", value::quoted(prompt)[..],
-            ",\"numMessages\":", value::number(item, "numMessages"), "}");
     }
 }
 
@@ -1045,7 +1047,7 @@ fn fs_list(requested: const u8[:], workspace: const u8[:], out: u8[>..]&) -> boo
     if !realpath(source, resolved) || stat_kind(resolved, false) != 2 { return false; }
     var rows: dirscan::Entry[>..] = [];
     if !dirscan::read(resolved, rows) || rows.len > 10000 { return false; }
-    sort(rows[..]) { a, b => a.kind == 2 || (a.kind == b.kind && compare(a.name[..], b.name[..]) < 0) }
+    sort(rows[..]) { a, b => (a.kind == 2 && b.kind != 2) || (a.kind == b.kind && compare(a.name[..], b.name[..]) < 0) }
     out.append("{\"path\":"); out.append(value::quoted(resolved)[..]);
     let parent = path::dir(resolved);
     if parent.len == 0 || parent[..] == resolved[..] { out.append(",\"parent\":null"); }
@@ -1063,12 +1065,54 @@ fn fs_list(requested: const u8[:], workspace: const u8[:], out: u8[>..]&) -> boo
     return true;
 }
 
-fn workspace_file(requested: const u8[:], cwd_raw: const u8[:], workspace: const u8[:], out: u8[>..]&) -> bool {
+fn admitted_workspace_root(cwd_raw: const u8[:], workspace: const u8[:], state: const u8[:], root: u8[>..]&) -> bool {
+    root.clear();
+    var ws_canon: u8[>..] = [];
+    if !realpath(workspace, ws_canon) || stat_kind(ws_canon, false) != 2 { return false; }
+    if cwd_raw.len == 0 {
+        root.append(ws_canon[..]);
+        return true;
+    }
+    var cand: u8[>..] = [];
+    if !realpath(cwd_raw, cand) || stat_kind(cand, false) != 2 { return false; }
+    if within_root(ws_canon[..], cand[..]) {
+        root.append(cand[..]);
+        return true;
+    }
+    if state.len > 0 {
+        var raw: u8[>..] = [];
+        if store::read_bounded(config::join_path(state, "desktop-projects.json"), 262144, raw) && raw.len > 1 {
+            var nodes: json::Node[>..] = [];
+            var buf: u8[>..] = [];
+            let list, err = json::parse(raw, nodes, buf);
+            if err.len == 0 && list && value::is_array(list) {
+                var allowed = false;
+                json::each(list) { p =>
+                    if !allowed {
+                        let pp = value::text(p, "path");
+                        var proj: u8[>..] = [];
+                        if pp.len > 0 && realpath(pp, proj) && within_root(proj[..], cand[..]) {
+                            allowed = true;
+                        }
+                    }
+                }
+                if allowed {
+                    root.append(cand[..]);
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+fn workspace_file(requested: const u8[:], cwd_raw: const u8[:], workspace: const u8[:], out: u8[>..]&, state: const u8[:] = "") -> bool {
     if requested.len == 0 || requested.len > 4096 || contains(requested, 0) { return false; }
-    let base = if cwd_raw.len > 0 { cwd_raw } else { workspace };
-    let candidate = if path::is_abs(requested) { str(requested) } else { config::join_path(base, requested) };
+    var root: u8[>..] = [];
+    if !admitted_workspace_root(cwd_raw, workspace, state, root) { return false; }
+    let candidate = if path::is_abs(requested) { str(requested) } else { config::join_path(root[..], requested) };
     var resolved: u8[>..] = [];
-    if !realpath(candidate, resolved) { return false; }
+    if !realpath(candidate, resolved) || !within_root(root[..], resolved[..]) { return false; }
     if stat_kind(resolved, false) == 2 {
         out.append(str("{\"path\":", value::quoted(requested)[..], ",\"resolvedPath\":", value::quoted(resolved)[..],
             ",\"sizeBytes\":0,\"content\":{\"kind\":\"directory\"}}"));
@@ -1096,25 +1140,18 @@ fn workspace_file(requested: const u8[:], cwd_raw: const u8[:], workspace: const
     return true;
 }
 
-fn workspace_save(params: json::Node?, workspace: const u8[:]) -> bool {
+fn workspace_save(params: json::Node?, workspace: const u8[:], state: const u8[:] = "") -> bool {
     let requested = value::text(params, "path");
     let original = value::text(params, "original");
     let text = value::text(params, "text");
     let cwd_raw = value::text(params, "cwd");
     if requested.len == 0 || requested.len > 4096 || text.len > 262144 || !unicode::valid_utf8(text) { return false; }
-    let base = if cwd_raw.len > 0 { cwd_raw } else { workspace };
-    let candidate = if path::is_abs(requested) { str(requested) } else { config::join_path(base, requested) };
+    var workspace_root: u8[>..] = [];
+    if !admitted_workspace_root(cwd_raw, workspace, state, workspace_root) { return false; }
+    let candidate = if path::is_abs(requested) { str(requested) } else { config::join_path(workspace_root[..], requested) };
     var resolved: u8[>..] = [];
     if !realpath(candidate, resolved) || stat_kind(resolved, false) != 1 { return false; }
-    var workspace_root: u8[>..] = [];
-    if !realpath(base, workspace_root) { return false; }
-    let slash_root = str(workspace_root[..], "/");
-    let backslash_root = str(workspace_root[..], "\\");
-    if !desktop_policy::path_within_workspace(
-        resolved[..] == workspace_root[..],
-        starts_with(resolved, slash_root[..]),
-        starts_with(resolved, backslash_root[..])
-    ) { return false; }
+    if !within_root(workspace_root[..], resolved[..]) { return false; }
     var current: u8[>..] = [];
     if !store::read_bounded(resolved, 262144, current) || current[..] != original[..] { return false; }
     return store::write_private(resolved, text) && sync_file(resolved);
@@ -1130,14 +1167,13 @@ fn within_root(root: const u8[:], candidate: const u8[:]) -> bool {
     );
 }
 
-fn workspace_entry(params: json::Node?, workspace: const u8[:]) -> bool {
+fn workspace_entry(params: json::Node?, workspace: const u8[:], state: const u8[:] = "") -> bool {
     let action = value::text(params, "action");
     let req_path = value::text(params, "path");
     let cwd_raw = value::text(params, "cwd");
     if req_path.len == 0 || req_path.len > 4096 || contains(req_path, 0) || find(req_path, "..") >= 0 { return false; }
-    let base = if cwd_raw.len > 0 { cwd_raw } else { workspace };
     var root: u8[>..] = [];
-    if !realpath(base, root) || stat_kind(root, false) != 2 { return false; }
+    if !admitted_workspace_root(cwd_raw, workspace, state, root) { return false; }
     let target = if path::is_abs(req_path) { str(req_path) } else { config::join_path(root, req_path) };
     if action == "create" {
         let parent_dir = path::dir(target);
@@ -1229,7 +1265,7 @@ fn git_status(cwd_raw: const u8[:], workspace: const u8[:], out: u8[>..]&) {
     let base = if cwd_raw.len > 0 { cwd_raw } else { workspace };
     var stdout: u8[>..] = [];
     var stderr: u8[>..] = [];
-    let code = process::run("git\0status\0--porcelain=v1\0-b\0\0", base, " ", 5000, 262144, sync::cancel_token_none(), stdout, stderr);
+    let code = process::run("git\0--no-pager\0-c\0core.hooksPath=/dev/null\0-c\0core.fsmonitor=false\0-c\0protocol.allow=never\0-c\0submodule.recurse=false\0status\0--porcelain=v1\0-b\0\0", base, " ", 5000, 262144, sync::cancel_token_none(), stdout, stderr);
     if code != 0 {
         out.append("{\"isRepo\":false,\"branch\":null,\"entries\":[]}");
         return;
@@ -1241,7 +1277,9 @@ fn git_status(cwd_raw: const u8[:], workspace: const u8[:], out: u8[>..]&) {
         if line.len < 3 { continue; }
         if starts_with(line, "## ") {
             let b = trim(line[3..]);
-            let head, _, _ = split_once(b, '.');
+            let dots = find(b, "...");
+            let trimmed = if dots >= 0 { b[..dots] } else { b };
+            let head, _, _ = split_once(trimmed, ' ');
             branch.clear(); branch.append(head);
             continue;
         }
@@ -1258,8 +1296,9 @@ fn git_status(cwd_raw: const u8[:], workspace: const u8[:], out: u8[>..]&) {
 }
 
 fn git_diff(cwd_raw: const u8[:], rel: const u8[:], workspace: const u8[:], out: u8[>..]&) {
+    if contains(rel, 0) { out.append("{\"diff\":\"\"}"); return; }
     let base = if cwd_raw.len > 0 { cwd_raw } else { workspace };
-    var argv = str("git\0diff\0--\0", rel, "\0\0");
+    var argv = str("git\0--no-pager\0-c\0core.hooksPath=/dev/null\0-c\0core.fsmonitor=false\0-c\0protocol.allow=never\0-c\0submodule.recurse=false\0diff\0--no-ext-diff\0--no-textconv\0--\0", rel, "\0\0");
     var stdout: u8[>..] = [];
     var stderr: u8[>..] = [];
     let code = process::run(argv[..], base, " ", 5000, 524288, sync::cancel_token_none(), stdout, stderr);
@@ -1270,7 +1309,7 @@ fn git_worktrees(cwd_raw: const u8[:], workspace: const u8[:], out: u8[>..]&) {
     let base = if cwd_raw.len > 0 { cwd_raw } else { workspace };
     var stdout: u8[>..] = [];
     var stderr: u8[>..] = [];
-    let code = process::run("git\0worktree\0list\0--porcelain\0\0", base, " ", 5000, 131072, sync::cancel_token_none(), stdout, stderr);
+    let code = process::run("git\0--no-pager\0-c\0core.hooksPath=/dev/null\0-c\0core.fsmonitor=false\0-c\0protocol.allow=never\0-c\0submodule.recurse=false\0worktree\0list\0--porcelain\0\0", base, " ", 5000, 131072, sync::cancel_token_none(), stdout, stderr);
     if code != 0 {
         out.append("{\"isRepo\":false,\"mainRoot\":null,\"worktrees\":[]}");
         return;
@@ -1425,23 +1464,23 @@ fn workspace_open_external(params: json::Node?, workspace: const u8[:], state: c
     host_os(platform);
     if target == "folder" {
         if resolved.len > 0 && stat_kind(resolved, false) == 1 {
-            if windows { return launch_open(str("explorer.exe\0/select,", resolved[..], "\0"), cwd[..]); }
-            if platform[..] == "darwin" { return launch_open(str("open\0-R\0", resolved[..], "\0"), cwd[..]); }
-            return launch_open(str("xdg-open\0", path::dir(resolved), "\0"), cwd[..]);
+            if windows { return launch_open(str("explorer.exe\0/select,", resolved[..], "\0\0"), cwd[..]); }
+            if platform[..] == "darwin" { return launch_open(str("open\0-R\0", resolved[..], "\0\0"), cwd[..]); }
+            return launch_open(str("xdg-open\0", path::dir(resolved), "\0\0"), cwd[..]);
         }
         let folder = if resolved.len > 0 && stat_kind(resolved, false) == 2 { resolved[..] } else { cwd[..] };
-        if windows { return launch_open(str("explorer.exe\0", folder, "\0"), cwd[..]); }
-        if platform[..] == "darwin" { return launch_open(str("open\0", folder, "\0"), cwd[..]); }
-        return launch_open(str("xdg-open\0", folder, "\0"), cwd[..]);
+        if windows { return launch_open(str("explorer.exe\0", folder, "\0\0"), cwd[..]); }
+        if platform[..] == "darwin" { return launch_open(str("open\0", folder, "\0\0"), cwd[..]); }
+        return launch_open(str("xdg-open\0", folder, "\0\0"), cwd[..]);
     }
     if target == "terminal" {
         if windows {
-            if launch_open(str("wt.exe\0-d\0", cwd[..], "\0"), cwd[..]) { return true; }
+            if launch_open(str("wt.exe\0-d\0", cwd[..], "\0\0"), cwd[..]) { return true; }
             return launch_open(str("powershell.exe\0\0"), cwd[..]);
         }
-        if platform[..] == "darwin" { return launch_open(str("open\0-a\0Terminal\0", cwd[..], "\0"), cwd[..]); }
+        if platform[..] == "darwin" { return launch_open(str("open\0-a\0Terminal\0", cwd[..], "\0\0"), cwd[..]); }
         if launch_open(str("x-terminal-emulator\0\0"), cwd[..]) { return true; }
-        if launch_open(str("gnome-terminal\0--working-directory\0", cwd[..], "\0"), cwd[..]) { return true; }
+        if launch_open(str("gnome-terminal\0--working-directory\0", cwd[..], "\0\0"), cwd[..]) { return true; }
         return launch_open(str("xterm\0\0"), cwd[..]);
     }
     var editor_pref: u8[>..] = [];
@@ -1466,11 +1505,12 @@ fn workspace_open_external(params: json::Node?, workspace: const u8[:], state: c
         } else {
             argv.append(open_path); argv.push(0);
         }
+        argv.push(0);
         if launch_open(argv[..], cwd[..]) { return true; }
     }
     if stat_kind(open_path, false) == 2 { return false; }
     if executable_name(open_path) { return false; }
-    if windows { return launch_open(str("explorer.exe\0", open_path, "\0"), cwd[..]); }
-    if platform[..] == "darwin" { return launch_open(str("open\0", open_path, "\0"), cwd[..]); }
-    return launch_open(str("xdg-open\0", open_path, "\0"), cwd[..]);
+    if windows { return launch_open(str("explorer.exe\0", open_path, "\0\0"), cwd[..]); }
+    if platform[..] == "darwin" { return launch_open(str("open\0", open_path, "\0\0"), cwd[..]); }
+    return launch_open(str("xdg-open\0", open_path, "\0\0"), cwd[..]);
 }

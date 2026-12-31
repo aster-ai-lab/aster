@@ -42,10 +42,6 @@ fn find_koffice_cli(workspace: const u8[:], out: u8[>..]&) -> bool {
         let res = config::join_path(dir, "../Resources/koffice/bin/koffice-cli");
         if stat_kind(res, true) == 1 { out.append(res[..]); return true; }
     }
-    if workspace.len > 0 {
-        let local = config::join_path(workspace, "target/koffice/bin/koffice-cli");
-        if stat_kind(local, true) == 1 { out.append(local[..]); return true; }
-    }
     return false;
 }
 
@@ -56,6 +52,10 @@ fn read(run: const agent::Run&, args: json::Node?, out: u8[>..]&) -> bool {
         !tools::resolve_for(run, request, false, path) || path[..] == run.workspace[..] ||
         permissions::read_denied(run.denies, run.workspace, path) { out.append("Office source not found"); return false; }
     let key = value::text(args, "node_path");
+    if key.len > 0 && (contains(key, 0) || starts_with(key, "-")) {
+        out.append("Invalid PDF node_path");
+        return false;
+    }
     let limit = value::number(args, "limit", 200);
     let relative = tools::display(run, path);
     let ext = permissions::lowercase(relative);

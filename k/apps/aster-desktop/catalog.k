@@ -121,7 +121,10 @@ fn spirits(state: const u8[:], params: json::Node?, out: u8[>..]&, message: u8[>
     }
     if action == "save" {
         let name = trim(value::text(params, "name"));
-        if name.len == 0 { message.append("Invalid spirit"); return false; }
+        if name.len == 0 || name.len > 256 || contains(name, '\n') || contains(name, '\r') || contains(name, 0) {
+            message.append("Invalid spirit");
+            return false;
+        }
         var id: u8[>..] = [];
         let existing = value::text(params, "id");
         if existing.len > 0 {
@@ -133,11 +136,12 @@ fn spirits(state: const u8[:], params: json::Node?, out: u8[>..]&, message: u8[>
             for c in id { if c != '-' { compact.push(c); } }
             id.clear(); id.append(compact[..]);
         }
+        let body = str("# ", name, "\n", value::text(params, "instructions"));
+        if body.len > 65536 { message.append("Spirit instructions exceed 64 KiB limit"); return false; }
         let root = spirits_root(state);
         if !os::make_dir_all(root) { message.append("Unable to save spirit"); return false; }
         let cwd = config::join_path(root, id[..]);
         if !os::make_dir_all(cwd) { message.append("Unable to save spirit"); return false; }
-        let body = str("# ", name, "\n", value::text(params, "instructions"));
         if !store::write_private(config::join_path(cwd, "AGENTS.md"), body) {
             message.append("Unable to save spirit");
             return false;
