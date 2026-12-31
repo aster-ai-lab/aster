@@ -389,7 +389,7 @@ fn run_prompt_turn(slot: i64, peer: rpc::Peer&, session_id: const u8[:], prompt_
                     let reply = str("{\"jsonrpc\":\"2.0\",\"id\":", id_json[..], ",\"result\":", result[..], "}");
                     send_acp(slot, peer, reply[..]);
                 } else if method == "session/request_permission" {
-                    if auto_approve {
+                    if auto_approve && !value::flag(json::member(params, "_meta"), "aster/explicitReview") {
                         var chosen: u8[>..] = [];
                         let reply = if first_allow_option(params, chosen) {
                             str("{\"jsonrpc\":\"2.0\",\"id\":", id_json[..],

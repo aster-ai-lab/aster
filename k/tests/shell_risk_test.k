@@ -76,6 +76,9 @@ fn test_heredoc_bodies_are_not_scanned_as_shell_globs() {
     }
     assert(shell_risk::refusal("cat > /tmp/x <<'EOF'\nrm -rf /\nEOF\nrm -rf /tmp/*").len > 0);
     assert(shell_risk::refusal("sh -c <<'EOF'\nrm -rf /\nEOF").len > 0);
+    var review = false;
+    assert(shell_risk::inspect("cat <<EOF\n$(rm -rf /)\nEOF", review).len == 0 && review);
+    assert(shell_risk::refusal("cat <<EOF\n$(rm -rf /)\nEOF").len > 0);
     assert(shell_risk::refusal("echo \"literal << not a heredoc\"\nrm -rf /").len > 0);
 }
 
@@ -94,4 +97,24 @@ fn test_read_only_globs_and_bounded_logs_do_not_require_review() {
         "python3 -c \"import json; print({\\\"pattern\\\": \\\"*.py\\\"})\""] {
         assert(shell_risk::refusal(command).len > 0);
     }
+}
+
+fn test_parentheses_in_interpreter_code_are_not_shell_functions() {
+    for command in [
+        "python3 -c 'print(open(\"/etc/hosts\").read())'",
+        "python3 - <<'EOF'\ndata = open(\"/etc/hosts\", \"rb\").read()\nprint(len(data))\nEOF",
+        "echo \"def foo(): pass\"",
+        "echo def foo(): pass",
+        "print(open(\"/etc/hosts\").read())",
+    ] {
+        var review = false;
+        let reason = shell_risk::inspect(command, review);
+        assert(reason != "shell function definition");
+        assert(shell_risk::refusal(command) != "shell function definition");
+    }
+    assert(shell_risk::refusal("foo() { echo hi; }; foo") == "shell function definition");
+    assert(shell_risk::refusal("foo () { echo hi; }") == "shell function definition");
+    assert(shell_risk::refusal("foo()\n{ echo hi; }") == "shell function definition");
+    assert(shell_risk::refusal("if true; then foo() { echo hi; }; fi") == "shell function definition");
+    assert(shell_risk::refusal("if true; then sudo id; fi") == "privilege escalation");
 }

@@ -61,6 +61,7 @@ struct LiveThread {
     preview: u8[..1024] = "",
     model: u8[..256] = "",
     mode: u8[..64] = "yolo",
+    pending_permission: i64 = -1,
     turn_state: i64 = 0, // 0=idle, 1=running, 2=awaiting_input, 3=stopping
     seq: i64 = 0,
     ordinal: i64 = 0,
@@ -1384,13 +1385,31 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
     if method == "threads.respond" {
         let tid = value::text(params, "threadId");
         let lidx = find_live(hub, tid);
-        if lidx >= 0 && hub.threads[lidx].acp_alive {
-            let next_st = desktop_policy::turn_next(hub.threads[lidx].turn_state, 2);
-            if next_st >= 0 { hub.threads[lidx].turn_state = next_st; }
-            let res_node = json::member(params, "resolution");
-            let res_json: u8[>..] = if res_node { value::encode(res_node) } else { str("{\"type\":\"cancelled\"}") };
-            channel::try_send(hub.threads[lidx].cmd_ch, str("{\"op\":\"respond\",\"resolution\":", res_json[..], "}"));
+        let idx = if lidx >= 0 { hub.threads[lidx].pending_permission } else { -1 };
+        if idx < 0 || !hub.threads[lidx].acp_alive || hub.threads[lidx].turn_state != 2 ||
+           value::text(params, "requestId") != str("req-", hub.items[idx].ordinal)[..] {
+            reply_rpc_error(sock, id[..], "bad_request", "No matching pending request");
+            return;
         }
+        var nodes: json::Node[>..] = [];
+        var buf: u8[>..] = [];
+        let request, issue = json::parse(item_slice(hub, idx), nodes, buf);
+        if issue.len > 0 || (hub.clients[cidx].lan && value::text(request, "detail").len > 0) {
+            reply_rpc_error(sock, id[..], "forbidden", "This request needs local approval");
+            return;
+        }
+        let res_node = json::member(params, "resolution");
+        let res_json = if res_node { value::encode(res_node) } else { str("{\"type\":\"cancelled\"}") };
+        var updated: u8[>..] = [];
+        desktopcatalog::with_field(updated, request, "resolution", res_json);
+        if channel::try_send(hub.threads[lidx].cmd_ch, str("{\"op\":\"respond\",\"resolution\":", res_json[..], "}")) != 1 {
+            reply_rpc_error(sock, id[..], "internal", "Unable to send response");
+            return;
+        }
+        hub.threads[lidx].pending_permission = -1;
+        hub.threads[lidx].turn_state = desktop_policy::turn_next(2, 2);
+        update_item(hub, idx, updated);
+        broadcast_thread_event(hub, lidx, str("{\"type\":\"item_updated\",\"item\":", updated[..], "}")[..]);
         send_text(sock, str("{\"id\":", id[..], ",\"result\":{}}"));
         return;
     }
@@ -2435,12 +2454,15 @@ fn handle_acp_event(hub: Hub&, ev: const desktopev::HostEvent&, state: const u8[
             append_permission_options(json::member(params, "options"), opts_json);
         }
         opts_json.push(']');
+        let detail = if value::flag(json::member(params, "_meta"), "aster/explicitReview") {
+            value::quoted(value::text(json::member(tc, "rawInput"), "command"))
+        } else { str("null") };
         let tj = turn_id_json(hub.threads[slot]);
         let item = str("{\"id\":", value::quoted(rid)[..], ",\"ordinal\":", ord,
             ",\"ts\":null,\"turnId\":", tj[..], ",\"type\":\"request\",\"requestId\":", value::quoted(rid)[..],
-            ",\"callId\":null,\"title\":", value::quoted(title)[..], ",\"detail\":null,\"body\":{\"type\":\"permission\",\"options\":",
+            ",\"callId\":null,\"title\":", value::quoted(title)[..], ",\"detail\":", detail[..], ",\"body\":{\"type\":\"permission\",\"options\":",
             opts_json[..], "},\"resolution\":null,\"resolvedAt\":null,\"fileWrite\":null,\"confirmationTimeout\":null,\"timedOut\":null}");
-        push_item(hub, slot, ord, "", item[..]);
+        hub.threads[slot].pending_permission = push_item(hub, slot, ord, "", item[..]);
         broadcast_thread_event(hub, slot, str("{\"type\":\"item_added\",\"item\":", item[..], "}")[..]);
         var summary: u8[>..] = [];
         format_live_summary(hub.threads[slot], summary);

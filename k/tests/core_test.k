@@ -143,6 +143,10 @@ fn test_shell_review_denial_is_actionable_without_granting_execution() {
     var result: u8[>..] = [];
     tools::shell_review_denial("bash", result);
     assert(find(result[..], "interactive review") >= 0);
+    assert(find(result[..], "reason_code=needs_interactive_review") >= 0);
+    assert(find(result[..], "rule=shell_review") >= 0);
+    assert(find(result[..], "retryable=false") >= 0);
+    assert(find(result[..], "execution_started=false") >= 0);
     assert(find(result[..], "bounded command") >= 0);
     assert(find(result[..], "Unattended mode") >= 0);
     assert(tools::tool_access(3, 3, false, false, true, true) < 0);

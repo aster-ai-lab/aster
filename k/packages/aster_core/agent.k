@@ -367,7 +367,8 @@ fn execute_one(run: const Run&, call: const model::Call&, raw: const u8[:], tota
         }
     }
     var shell_review = false;
-    if !boundary::inspect(run, call.name, args, run.host.strict && (log.previous.len > 0 || log.changed), result, shell_review) {
+    var inline_code = false;
+    if !boundary::inspect(run, call.name, args, run.host.strict && (log.previous.len > 0 || log.changed), result, shell_review, inline_code) {
         refused = 1;
         return false;
     }
@@ -394,7 +395,7 @@ fn execute_one(run: const Run&, call: const model::Call&, raw: const u8[:], tota
         return issue.len == 0 && delegate(run, request, totals, result, source, call.id, true, doc.rules);
     }
     let monitor = call.name[..] == "background" && value::text(args, "action") != "start" && !tools::denied(run, call.name, args) && run.mode != 1;
-    if !monitor && !tools::authorize(run, call, raw, args, result, timeout_meta, declined, totals.grants, shell_review) { return false; }
+    if !monitor && !tools::authorize(run, call, raw, args, result, timeout_meta, declined, totals.grants, shell_review, inline_code) { return false; }
     executing(run, call);
     let handled, success = routed_tool(run, call.name, raw, result, exit_status);
     if handled { return success; }

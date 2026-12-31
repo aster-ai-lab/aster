@@ -76,6 +76,21 @@ fn interpreter(name: const u8[:]) -> bool {
     return false;
 }
 
+fn function_ident(word: const u8[:]) -> bool {
+    if word.len == 0 || word.len > 128 { return false; }
+    if !ascii::is_alpha(word[0]) && word[0] != '_' { return false; }
+    for ch in word {
+        if !ascii::is_alnum(ch) && ch != '_' { return false; }
+    }
+    return true;
+}
+
+fn function_body(source: const u8[:], at: i64) -> bool {
+    var i = at;
+    while i < source.len && (source[i] == ' ' || source[i] == '\t' || source[i] == '\r' || source[i] == '\n') { i++; }
+    return i < source.len && (source[i] == '{' || source[i] == '(');
+}
+
 fn device(name: const u8[:]) -> bool {
     return starts_with(name, "/dev/") && name != "/dev/null" && name != "/dev/stdout" && name != "/dev/stderr" &&
         !starts_with(name, "/dev/fd/");
@@ -119,7 +134,7 @@ fn isolated_home(work: const u8[:]) -> u8[>..] {
     return resolved;
 }
 
-fn observe(a: Assessment&, word: const u8[:], work: const u8[:], home: const u8[:]) -> const u8[:] {
+fn observe(a: Assessment&, inline_code: bool&, word: const u8[:], work: const u8[:], home: const u8[:]) -> const u8[:] {
     if a.redirect {
         a.redirect = false;
         if device(word) { return "write to device"; }
@@ -128,7 +143,7 @@ fn observe(a: Assessment&, word: const u8[:], work: const u8[:], home: const u8[
     if a.head {
         let name = binary(word);
         if name == "command" || name == "exec" || name == "builtin" || name == "env" || name == "nice" || name == "time" ||
-            name == "!" || starts_with(word, "-") || contains(word, '=') { return ""; }
+            name == "!" || name == "then" || name == "do" || name == "else" || name == "elif" || starts_with(word, "-") || contains(word, '=') { return ""; }
         if name == "xargs" { a.xargs = true; return ""; }
         for op in ["sudo", "doas", "su", "pkexec", "run0"] { if name == op { return "privilege escalation"; } }
         for op in ["poweroff", "reboot", "shutdown", "halt", "mkfs", "wipefs", "shred", "function"] {
@@ -165,7 +180,7 @@ fn observe(a: Assessment&, word: const u8[:], work: const u8[:], home: const u8[
     else if a.kill && word == "-1" { return "signalling every process"; }
     else if a.interpreter && starts_with(word, "-") && contains(word, 'c') {
         if a.shell { a.nested = true; }
-        else { return "inline interpreter code requires review"; }
+        else { inline_code = true; }
     }
     return "";
 }
@@ -265,6 +280,30 @@ fn heredoc_delimiter(line: const u8[:], out: u8[..256]&) -> bool {
     return out.len > 0;
 }
 
+fn heredoc_is_quoted(line: const u8[:]) -> bool {
+    let marker = heredoc_marker(line);
+    if marker < 0 { return false; }
+    var at = marker + 2;
+    if at < line.len && line[at] == '-' { at++; }
+    while at < line.len && (line[at] == ' ' || line[at] == '\t') { at++; }
+    return at < line.len && (line[at] == 39 || line[at] == 34);
+}
+
+fn heredoc_has_command_substitution(command: const u8[:]) -> bool {
+    var delimiter: u8[..256] = "";
+    var active = false;
+    for line in split(command, '\n') {
+        if active {
+            if trim(line) == delimiter[..] { active = false; delimiter.clear(); }
+            else if find(line, "$(") >= 0 || contains(line, '`') { return true; }
+            continue;
+        }
+        delimiter.clear();
+        if heredoc_delimiter(line, delimiter) && !heredoc_is_quoted(line) { active = true; }
+    }
+    return false;
+}
+
 fn shell_heredoc(line: const u8[:]) -> bool {
     let marker = heredoc_marker(line);
     if marker < 0 { return false; }
@@ -355,15 +394,19 @@ fn refusal(command: const u8[:], depth: i64 = 0, work: const u8[:] = "") -> cons
 }
 
 fn inspect(command: const u8[:], review: bool&, depth: i64 = 0, work: const u8[:] = "") -> const u8[:] {
+    var inline_code = false;
     var paths: u8[>..] = [];
-    return inspect_command(command, review, paths, depth, work);
+    let reason = inspect_command(command, review, inline_code, paths, depth, work);
+    review = review || inline_code;
+    return reason;
 }
 
-recursive fn inspect_command(command: const u8[:], review: bool&, paths: u8[>..]&, depth: i64, work: const u8[:]) -> const u8[:] {
+recursive fn inspect_command(command: const u8[:], review: bool&, inline_code: bool&, paths: u8[>..]&, depth: i64, work: const u8[:]) -> const u8[:] {
     if depth > 4 || command.len > 65536 { return "command exceeds analysis limits"; }
     var source_bytes: u8[..65536] = "";
     source_bytes.append(command);
     if find(command, "<<") >= 0 {
+        if heredoc_has_command_substitution(command) { review = true; }
         mask_heredocs(command, source_bytes);
     }
     let source = source_bytes[..];
@@ -375,6 +418,8 @@ recursive fn inspect_command(command: const u8[:], review: bool&, paths: u8[>..]
     }
     var initial = true;
     var word: u8[..65536] = [];
+    var last: u8[..65536] = [];
+    var last_head = false;
     var redirect_operand = false;
     var quote: u8 = 0;
     var escape = false;
@@ -387,7 +432,7 @@ recursive fn inspect_command(command: const u8[:], review: bool&, paths: u8[>..]
         if ch == 0 || (!escape && quote == 0 && contains(" \t\r\n;&|<>()", ch)) {
             if pending {
                 if a.nested {
-                    let reason = inspect_command(word[..], review, paths, depth + 1, "");
+                    let reason = inspect_command(word[..], review, inline_code, paths, depth + 1, "");
                     if reason.len > 0 { return reason; }
                     a.nested = false;
                 } else {
@@ -415,7 +460,7 @@ recursive fn inspect_command(command: const u8[:], review: bool&, paths: u8[>..]
                         }
                     }
                     if a.test && starts_with(word[..], "$(") && ends_with(word[..], ")") {
-                        let reason = inspect_command(word[2..word.len - 1], review, paths, depth + 1, "");
+                        let reason = inspect_command(word[2..word.len - 1], review, inline_code, paths, depth + 1, "");
                         if reason.len > 0 { return reason; }
                     }
                     // Keep explicit path operands separate from the executable and
@@ -426,20 +471,30 @@ recursive fn inspect_command(command: const u8[:], review: bool&, paths: u8[>..]
                         paths.append(word[..]);
                         paths.push(0);
                     }
-                    let reason = observe(a, word, work, if initial { home[..] } else { "" });
+                    last_head = a.head;
+                    let reason = observe(a, inline_code, word, work, if initial { home[..] } else { "" });
                     if reason.len > 0 { return reason; }
                 }
                 redirect_operand = false;
+                last.clear();
+                last.append(word[..]);
                 pending = false;
                 glob = false;
                 word.clear();
             }
-            if ch == '(' && i + 1 < source.len && source[i + 1] == ')' { return "shell function definition"; }
+            // A function definition is an unquoted identifier in command
+            // position followed by () and a { or ( body. Bare () inside
+            // interpreter calls, arguments or method names is not a definition.
+            if ch == '(' && i + 1 < source.len && source[i + 1] == ')' &&
+                last_head && function_ident(last) && function_body(source, i + 2) {
+                return "shell function definition";
+            }
             if ch == '<' || ch == '>' { redirect_operand = true; }
             if ch == '>' { a.redirect = true; }
             if ch == ';' || ch == '\n' { line_start = i + 1; }
             if contains("\n;&|()", ch) {
                 initial = false;
+                last_head = false;
                 let piping = ch == '|' && (a.source || a.pipe);
                 a = Assessment { pipe: piping, .. };
             }

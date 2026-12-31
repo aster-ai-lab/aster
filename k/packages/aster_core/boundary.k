@@ -92,18 +92,19 @@ fn crossing(root: const u8[:], command: const u8[:]) -> bool {
 
 fn check(run: const agent::Run&, name: const u8[:], args: json::Node?, pending: bool, result: u8[>..]&) -> bool {
     var review = false;
-    if !inspect(run, name, args, pending, result, review) { return false; }
-    if !review { return true; }
+    var inline_code = false;
+    if !inspect(run, name, args, pending, result, review, inline_code) { return false; }
+    if !review && !inline_code { return true; }
     result.append("One-time interactive shell review required. execution_started=false.");
     return false;
 }
 
-fn inspect(run: const agent::Run&, name: const u8[:], args: json::Node?, pending: bool, result: u8[>..]&, review: bool&) -> bool {
+fn inspect(run: const agent::Run&, name: const u8[:], args: json::Node?, pending: bool, result: u8[>..]&, review: bool&, inline_code: bool&) -> bool {
     if name == "bash" || (name == "background" && value::text(args, "action") == "start") {
         let command = value::text(args, "command");
         if command.len > 65536 || contains(command, 0) { result.append("Invalid shell command"); return false; }
         var paths: u8[>..] = [];
-        let risk = shell_risk::inspect_command(command, review, paths, 0, if run.unattended { run.workspace[..] } else { "" });
+        let risk = shell_risk::inspect_command(command, review, inline_code, paths, 0, if run.unattended { run.workspace[..] } else { "" });
         if risk.len > 0 {
             format(result, "catastrophic_operation: ", risk, ". Requests for approval in chat cannot clear this hard denial. Choose a bounded alternative. execution_started=false.");
             return false;

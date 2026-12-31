@@ -123,11 +123,12 @@ fn tool_access(mode: i64, action: i64, denied: bool, granted: bool, unattended: 
 
 fn shell_review_denial(name: const u8[:], result: u8[>..]&) {
     format(result, "Shell command rejected: ", name,
-        " requires interactive review for possible shell expansion or sensitive output. ",
+        " requires interactive review for possible shell expansion or sensitive output. reason_code=needs_interactive_review; rule=shell_review; retryable=false; execution_started=false. ",
         "Unattended mode cannot approve this request. Use a bounded command or an interactive session.");
 }
 
-fn authorize(run: const agent::Run&, call: const model::Call&, raw: const u8[:], args: json::Node?, result: u8[>..]&, timeout_meta: u8[>..]&, declined: bool&, grants: i64&, shell_review: bool = false) -> bool {
+fn authorize(run: const agent::Run&, call: const model::Call&, raw: const u8[:], args: json::Node?, result: u8[>..]&, timeout_meta: u8[>..]&, declined: bool&, grants: i64&, expansion_review: bool = false, inline_code: bool = false) -> bool {
+    let shell_review = expansion_review || inline_code;
     let name = call.name[..];
     if name == "computer_use" && (!run.host.computer || run.unattended || run.model.text_only) {
         result.append(if run.model.text_only { "No screen shared. Select a vision model. Do not try another tool." }
@@ -175,22 +176,31 @@ fn authorize(run: const agent::Run&, call: const model::Call&, raw: const u8[:],
     let routine = policy::routine_access(installed, web_read, name == "git" && gitops::automatic(args), network || escalate);
     let effect = if installed { 3 } else if routine { 0 } else { action(name) };
     let hard_denied = denied(run, name, args);
-    let decision = tool_access(run.mode, if network || shell_review { 3 } else { effect },
-        hard_denied, grant && !network && !escalate && !shell_review, run.unattended, shell_review);
+    // Only a standalone inline-code review may prompt in YOLO. Other shell restrictions still win.
+    let decision = if inline_code && !expansion_review {
+        policy::access(run.mode, 3, hard_denied || run.unattended, false)
+    } else { tool_access(run.mode, if network || shell_review { 3 } else { effect },
+        hard_denied, grant && !network && !escalate && !shell_review, run.unattended, shell_review) };
     if decision < 0 {
-        if shell_review && !hard_denied { shell_review_denial(name, result); }
+        if inline_code && run.unattended && !hard_denied { format(result, name, " inline interpreter code requires one-time interactive approval. reason_code=needs_interactive_review; rule=inline_interpreter; retryable=false; execution_started=false."); }
+        else if shell_review && !hard_denied { shell_review_denial(name, result); }
         else { result.append("Tool denied by the active policy"); }
         return false;
     }
     if !installed && name == "web_search" && !webtool::search_budget(args, result) { return false; }
     if decision == 1 { return !sync::cancel_token_is_canceled(run.cancel); }
-    if run.unattended { result.append("Tool requires interactive approval"); return false; }
+    if run.unattended {
+        if shell_review && !hard_denied { shell_review_denial(name, result); }
+        else { result.append("Tool requires interactive approval"); }
+        return false;
+    }
     if !agent::preflight(run, governance::PERMISSION_REQUEST, name, raw, run.cancel, result) {
         declined = true;
         return false;
     }
     if starts_with(name, "mcp__") && !mcp::offered(run.remote, name) { result.append("MCP tool is unavailable"); return false; }
     let title = if network { str(name, " (network grant)") }
+        else if inline_code { str(name, " (review inline interpreter code on host)") }
         else if shell_review { str(name, " (review possible sensitive output or shell expansion)") }
         else if escalate { str(name, " (host)") } else { str(name) };
     let reason = if network { "Needs approval (the command runs on the host without sandbox isolation, which cannot limit network access to the requested origin)" } else if name == "computer_use" { "Needs approval (share the display with the model or request a desktop input)" } else if installed { "Needs approval (run an installed plugin executable on this host)" } else if browser { "Needs approval (prepare and run Moli to render public search results)" } else if name == "download" || name == "web_fetch" || name == "web_search" { "Needs approval (send a request to a public web service)" } else if packages::task_name(name) { "Needs approval (invoke the host Runtime Task for this package generation)" } else if name == "get_task_output" { "Needs approval (inspect child task output)" } else if name == "program" { "Needs approval (run JavaScript with access to the listed tools)" } else if name == "batch" { "Needs approval (run a group of tool calls)" } else if name == "kill_task" { "Needs approval (cancel a child task)" } else if name == "task" { "Needs approval (delegate a child task)" } else if starts_with(name, "mcp__") { "Needs approval (run a connected MCP tool)" } else if name == "bash" || name == "background" || name == "git" { "Needs approval (run command on host without sandbox)" } else { "Needs approval (modify workspace files)" };
@@ -205,7 +215,9 @@ fn authorize(run: const agent::Run&, call: const model::Call&, raw: const u8[:],
         format(params, "{\"optionId\":\"allow-always\",\"kind\":\"allow_always\",\"name\":\"Yes, and always allow \x60", name, "\x60 in this session\"},");
     }
     params.append("""{"optionId":"reject-once","kind":"reject_once","name":"No"}""");
-    params.append("],\"_meta\":{\"aster/confirmationTimeout\":{\"timeoutSecs\":");
+    params.append("],\"_meta\":{");
+    if inline_code { params.append("\"aster/explicitReview\":true,"); }
+    params.append("\"aster/confirmationTimeout\":{\"timeoutSecs\":");
     if run.confirmation_sec == 0 { params.append("null"); }
     else { format(params, run.confirmation_sec); }
     format(params, ",\"neverExpires\":", run.confirmation_sec == 0, "}}}");

@@ -126,8 +126,8 @@ fn test_yolo_keeps_builtin_file_tools_inside_workspace() {
         let args, issue = json::parse(raw, nodes, decoded);
         assert(issue.len == 0);
         var output: u8[>..] = [];
-        var review = false;
-        assert(!boundary::inspect(run, name, args, false, output, review));
+        var review = false; var inline_code = false;
+        assert(!boundary::inspect(run, name, args, false, output, review, inline_code));
         assert(find(output, "workspace_boundary_escape") >= 0);
         assert(find(output, "YOLO changes approval mode only") >= 0);
         assert(find(output, "execution_started=false") >= 0);

@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 
 from session_contracts import Peer
-from tool_contracts import Playback, Spec, ThreadingHTTPServer, execute
+from tool_contracts import Playback, Spec, ThreadingHTTPServer, execute, send
 
 
 @unittest.skipUnless(os.name == "posix" and os.environ.get("ASTER_K_PAIR"), "requires POSIX ACP")
@@ -32,6 +32,38 @@ class ShellPaths(unittest.TestCase):
     def check_shell(self, name, command, **kwargs):
         row = execute(self.peer, self.server, Spec(name, "bash", {"command": command}, **kwargs), True)
         self.assertTrue(row["ok"], row)
+
+    def test_inline_review_is_never_remembered(self):
+        sid = self.peer.rpc("session/new", dict(cwd=str(self.peer.workspace), mcpServers=[]))["result"]["sessionId"]
+        marker = self.peer.workspace / "consent"
+        meta = {"permissionPosture": "yolo"}
+        command = """python3 -c 'open("consent","a").write("x")'"""
+        for choice in ("allow-once", "reject-once", "allow-always"):
+            ordinary = Spec("ordinary", "bash", {"command": "echo ready"}, required=("ready",))
+            row = execute(self.peer, self.server, ordinary, True, sid=sid, meta=meta)
+            self.assertTrue(row["ok"], row)
+            self.server.active = Spec(choice, "bash", {"command": command})
+            self.server.sent, self.server.outputs = 0, []
+            self.peer.request += 1
+            send(self.peer, dict(method="session/prompt", id=self.peer.request, params=dict(
+                sessionId=sid, prompt=[dict(type="text", text=f"invoke {choice}")], _meta=meta)))
+            reviews = 0
+            while True:
+                packet = self.peer.messages.get(timeout=30)
+                if packet.get("method") == "session/request_permission":
+                    reviews += 1
+                    params = packet["params"]
+                    self.assertTrue(params["_meta"]["aster/explicitReview"])
+                    self.assertEqual(params["toolCall"]["rawInput"]["command"], command)
+                    self.assertEqual([o["optionId"] for o in params["options"]
+                                      if o["kind"].startswith("allow")], ["allow-once"])
+                    send(self.peer, dict(id=packet["id"], result={"outcome": {
+                        "outcome": "selected", "optionId": choice}}))
+                elif packet.get("id") == self.peer.request:
+                    self.assertEqual(packet["result"]["stopReason"], "end_turn")
+                    break
+            self.assertEqual(reviews, 1)
+            self.assertEqual(marker.read_bytes(), b"x")
 
     def test_gui_path(self):
         tool = self.peer.root / "home" / ".local" / "bin" / "aster-path-fixture"

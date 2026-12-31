@@ -153,6 +153,18 @@ fn tasks_file(state: const u8[:]) -> u8[>..] {
     return config::join_path(state, "desktop-tasks.json");
 }
 
+fn with_field(out: u8[>..]&, task: json::Node?, name: const u8[:], encoded: const u8[:]) {
+    guard task else { return; }
+    format(out, "{", value::quoted(name)[..], ":", encoded);
+    json::each(task) { field =>
+        if field.key != name {
+            format(out, ",", value::quoted(field.key)[..], ":");
+            value::write(out, field);
+        }
+    }
+    out.push('}');
+}
+
 fn tasks(state: const u8[:], params: json::Node?, out: u8[>..]&, message: u8[>..]&) -> bool {
     out.clear(); message.clear();
     let action = value::text(params, "action");
