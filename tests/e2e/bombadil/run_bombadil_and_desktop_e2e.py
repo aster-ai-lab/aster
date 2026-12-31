@@ -34,6 +34,36 @@ from pathlib import Path
 from typing import Any
 
 
+def kill_process_tree(root_pid: int) -> None:
+    """Recursively terminate root_pid and all descendant processes."""
+    if root_pid <= 0:
+        return
+
+    def collect(pid: int, acc: list[int]) -> None:
+        proc = subprocess.run(["pgrep", "-P", str(pid)], capture_output=True, text=True)
+        for ln in proc.stdout.splitlines():
+            ln = ln.strip()
+            if ln.isdigit():
+                child = int(ln)
+                collect(child, acc)
+                acc.append(child)
+
+    pids: list[int] = []
+    collect(root_pid, pids)
+    pids.append(root_pid)
+    for pid in pids:
+        try:
+            os.kill(pid, 15)  # SIGTERM
+        except OSError:
+            pass
+    time.sleep(0.5)
+    for pid in pids:
+        try:
+            os.kill(pid, 9)  # SIGKILL
+        except OSError:
+            pass
+
+
 def pick_free_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.bind(("127.0.0.1", 0))
@@ -356,11 +386,7 @@ def main() -> int:
             )
             results["passes"].append(b1_res)
         finally:
-            host1.terminate()
-            try:
-                host1.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                host1.kill()
+            kill_process_tree(host1.pid)
 
         # Pass B2: Deterministic Local OpenAI-SSE (write + bash catastrophic floor + replies)
         b2_home = temp_root / "b2_home"
@@ -424,11 +450,7 @@ def main() -> int:
             b2_res["shell_denial_observed"] = mock_srv.shell_denial_observed
             results["passes"].append(b2_res)
         finally:
-            host2.terminate()
-            try:
-                host2.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                host2.kill()
+            kill_process_tree(host2.pid)
             mock_srv.close()
 
     finally:

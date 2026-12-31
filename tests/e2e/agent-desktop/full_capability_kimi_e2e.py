@@ -67,6 +67,36 @@ FORBIDDEN_AGENT_DESKTOP_CMDS = frozenset({
 MODEL_ID = "kimi-03/k3.2-flash"
 
 
+def kill_process_tree(root_pid: int) -> None:
+    """Recursively terminate root_pid and all descendant processes."""
+    if root_pid <= 0:
+        return
+
+    def collect(pid: int, acc: list[int]) -> None:
+        proc = subprocess.run(["pgrep", "-P", str(pid)], capture_output=True, text=True)
+        for ln in proc.stdout.splitlines():
+            ln = ln.strip()
+            if ln.isdigit():
+                child = int(ln)
+                collect(child, acc)
+                acc.append(child)
+
+    pids: list[int] = []
+    collect(root_pid, pids)
+    pids.append(root_pid)
+    for pid in pids:
+        try:
+            os.kill(pid, 15)  # SIGTERM
+        except OSError:
+            pass
+    time.sleep(0.5)
+    for pid in pids:
+        try:
+            os.kill(pid, 9)  # SIGKILL
+        except OSError:
+            pass
+
+
 def pick_free_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.bind(("127.0.0.1", 0))
@@ -855,15 +885,10 @@ def main() -> int:
         ))
 
     finally:
-        if host_proc is not None and host_proc.poll() is None:
-            host_proc.terminate()
-            try:
-                host_proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                host_proc.kill()
+        if host_proc is not None:
+            kill_process_tree(host_proc.pid)
         if app_pid:
-            subprocess.run(["kill", "-TERM", str(app_pid)], check=False)
-            time.sleep(0.5)
+            kill_process_tree(app_pid)
         shutil.rmtree(temp_root, ignore_errors=True)
 
     summary = {
