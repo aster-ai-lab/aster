@@ -71,6 +71,179 @@ class DesktopReplay(unittest.TestCase):
                 return thread
         self.fail("missing thread.completed")
 
+    def test_scheduled_once_dispatches_offline_and_does_not_replay(self):
+        task = dict(id="", agentId="aster", cwd=str(self.workspace), title="自动提醒", prompt="Drink water",
+                    model=None, repeat="once", expression="", runs=[], paused=False,
+                    nextRun=int(time.time()*1000)+1300, threadId=None, failed=False)
+        for seq, paused in [(2, True), (3, False), (4, False)]:
+            saved = self.rpc(self.stream, seq, "tasks", {"action": "save", "task": task | {"paused": paused}})
+            self.assertIn("result", saved)
+            if seq == 3:
+                self.rpc(self.stream, 5, "tasks", {"action": "delete", "id": saved["result"]["savedId"]})
+        self.stream.close()
+        deadline = time.monotonic()+8
+        while time.monotonic()<deadline and not self.model.requests:
+            time.sleep(0.1)
+        self.assertEqual(len(self.model.requests), 1)
+        self.stop_host(self.host)
+        self.connect()
+        time.sleep(1.2)
+        paused, done = self.rpc(self.stream, 6, "tasks", {"action": "list"})["result"]["tasks"]
+        self.assertEqual(paused["runs"], [])
+        self.assertIsNone(done["nextRun"])
+        run, = done["runs"]
+        self.assertFalse(run["manual"])
+        self.assertEqual(run["threadId"], done["threadId"])
+        self.assertGreaterEqual(run["at"], task["nextRun"])
+        self.assertEqual(len(self.model.requests), 1)
+
+    def test_scheduled_overdue_runs_coalesce_and_legacy_tasks_stay_paused(self):
+        self.stream.close()
+        self.stop_host(self.host)
+        file = self.root / "state" / "desktop-tasks.json"
+        file.parent.mkdir(exist_ok=True)
+        due = int(time.time()*1000)-185000
+        task = dict(id="legacy", agentId="aster", cwd=str(self.workspace), title="Reminder", prompt="Drink water",
+                    model=None, repeat="interval", expression="1", runs=[], paused=False, nextRun=due,
+                    threadId=None, failed=False)
+        file.write_text(json.dumps([task]), encoding="utf-8")
+        self.connect()
+        listed, = self.rpc(self.stream, 2, "tasks", {"action": "list"})["result"]["tasks"]
+        self.assertEqual(listed, task | {"paused": True})
+        self.assertEqual(self.model.requests, [])
+        self.rpc(self.stream, 3, "tasks", {"action": "pause", "id": "legacy", "paused": False})
+        deadline = time.monotonic()+8
+        while time.monotonic()<deadline and not self.model.requests:
+            time.sleep(0.1)
+        self.assertEqual(len(self.model.requests), 1)
+        record, = self.rpc(self.stream, 4, "tasks", {"action": "list"})["result"]["tasks"]
+        self.assertEqual(record["nextRun"], due + 240000)
+        self.assertEqual(len(record["runs"]), 1)
+        self.assertFalse(record["runs"][0]["manual"])
+
+    def test_scheduled_failed_launch_does_not_repeat_or_starve_other_tasks(self):
+        removed = self.root / "removed"
+        removed.mkdir()
+        task = dict(id="", agentId="aster", cwd=str(removed), title="Reminder", prompt="Check",
+                    model=None, repeat="once", expression="", runs=[], paused=False,
+                    nextRun=int(time.time()*1000)+1500, threadId=None, failed=False)
+        self.assertIn("result", self.rpc(self.stream, 2, "tasks", {"action": "save", "task": task}))
+        removed.rmdir()
+        self.assertIn("result", self.rpc(self.stream, 3, "tasks", {
+            "action": "save", "task": task | {"cwd": str(self.workspace)}}))
+        deadline = time.monotonic()+10
+        while time.monotonic()<deadline and not self.model.requests:
+            time.sleep(0.1)
+        self.assertEqual(len(self.model.requests), 1)
+        failed, sent = self.rpc(self.stream, 4, "tasks", {"action": "list"})["result"]["tasks"]
+        self.assertTrue(failed["failed"])
+        self.assertIsNone(failed["nextRun"])
+        run, = failed["runs"]
+        self.assertIsNone(run["threadId"])
+        self.assertFalse(run["manual"])
+        self.assertFalse(sent["failed"])
+        self.assertTrue(sent["threadId"].startswith("aster:"))
+
+    def test_scheduled_recurrence_and_invalid_rules(self):
+        task = dict(id="", agentId="aster", cwd=str(self.workspace), title="Reminder", prompt="Drink water",
+                    model=None, repeat="interval", expression="30", runs=[], paused=True, nextRun=None,
+                    threadId=None, failed=False)
+        for seq, (repeat, expression) in enumerate([("interval", "0"), ("cron", "60 * * * *"),
+                ("cron", "*/0 * * * *"), ("cron", "0 9 31 2 *"), ("once", "")], 2):
+            result = self.rpc(self.stream, seq, "tasks", {"action": "save", "task": task | {
+                "repeat": repeat, "expression": expression}})
+            self.assertIn("error", result)
+        for seq, count in enumerate((0, -1, 1.2, "5", 525601), 21):
+            result = self.rpc(self.stream, seq, "tasks", {"action": "save", "task": task | {"remainingRuns": count}})
+            self.assertIn("error", result)
+        before = int(time.time()*1000)
+        saved = self.rpc(self.stream, 8, "tasks", {"action": "save", "task": task})["result"]
+        self.assertGreaterEqual(saved["tasks"][0]["nextRun"], before+1800000)
+        self.assertLessEqual(saved["tasks"][0]["nextRun"], int(time.time()*1000)+1800000)
+        saved = self.rpc(self.stream, 9, "tasks", {"action": "save", "task": task | {
+            "repeat": "customDays", "expression": "15 */2 * * 1-5,7"}})["result"]
+        due = saved["tasks"][1]["nextRun"]
+        self.assertGreater(due, before)
+        local = time.localtime(due/1000)
+        self.assertEqual((local.tm_hour % 2, local.tm_min, local.tm_sec), (0, 15, 0))
+        self.assertNotEqual(local.tm_wday, 5)
+
+    def test_task_run_opens_named_threads_and_retains_history(self):
+        task = dict(id="", agentId="aster", cwd=str(self.workspace), title="喝水提醒", prompt="Drink water",
+                    model=None, repeat="interval", expression="30", runs=[], paused=True, nextRun=None,
+                    threadId=None, failed=False)
+        saved = self.rpc(self.stream, 2, "tasks", {"action": "save", "task": task})["result"]
+        task_id = saved["savedId"]
+        self.assertIn("error", self.rpc(self.stream, 3, "tasks", {"action": "run", "id": "unknown"}))
+        ids = []
+        for seq in (4, 5):
+            packet = self.rpc(self.stream, seq, "tasks", {"action": "run", "id": task_id})
+            self.assertNotIn("error", packet)
+            record, = packet["result"]["tasks"]
+            self.assertTrue(record["paused"])
+            tid = record["threadId"]
+            self.assertTrue(tid.startswith("aster:"))
+            self.assertNotIn(tid, ids)
+            ids.insert(0, tid)
+            self.assertEqual([r["threadId"] for r in record["runs"]], ids)
+            self.assertTrue(record["runs"][0]["manual"])
+            self.assertGreater(record["runs"][0]["at"], 0)
+            for _ in range(100):
+                event = desktop.read_frame(self.stream)
+                if event.get("event") == "thread.completed":
+                    thread = event["data"]["thread"]
+                    self.assertEqual(thread["id"], tid)
+                    self.assertEqual(thread["title"], task["title"])
+                    break
+            else:
+                self.fail("missing task completion")
+        self.assertEqual(len(self.model.requests), 2)
+        self.assertEqual(self.rpc(self.stream, 6, "tasks", {"action": "list"})["result"]["tasks"], [record])
+
+        edited = task | {"id": task_id, "title": "Updated", "expression": "60"}
+        changed = self.rpc(self.stream, 7, "tasks", {"action": "save", "task": edited})
+        revised_due = changed["result"]["tasks"][0]["nextRun"]
+        self.assertGreater(revised_due, record["nextRun"])
+        self.assertEqual(changed["result"]["tasks"], [record | {"title": "Updated", "expression": "60", "nextRun": revised_due}])
+        self.assertIn("result", self.rpc(self.stream, 8, "projects.add", {"path": str(self.workspace)}))
+        self.stream.close()
+        self.stop_host(self.host)
+        self.connect()
+        listed = self.rpc(self.stream, 2, "tasks", {"action": "list"})["result"]["tasks"]
+        self.assertEqual(listed, changed["result"]["tasks"])
+        latest = self.rpc(self.stream, 3, "threads.open", {"threadId": listed[0]["threadId"]})
+        self.assertEqual(latest["result"]["thread"]["title"], task["title"])
+
+    def test_scheduled_draft_can_be_paused_and_deleted_by_id(self):
+        task = dict(id="", agentId="aster", cwd=str(self.workspace), title="Reminder", prompt="Drink water",
+                    model=None, repeat="interval", expression="30", runs=[], paused=False, nextRun=None,
+                    threadId=None, failed=False, draftSource=["aster:thread", "call-1"])
+        saved = self.rpc(self.stream, 2, "tasks", {"action": "save", "task": task})["result"]
+        task_id = saved["savedId"]
+        self.assertTrue(task_id)
+        due = saved["tasks"][0]["nextRun"]
+        self.assertGreater(due, int(time.time()*1000))
+        self.assertEqual(saved["tasks"], [task | {"id": task_id, "nextRun": due}])
+        tid = self.send(7, "帮我删除定时任务 Reminder")
+        request, = self.model.requests
+        draft, = [t["function"] for t in request["tools"] if t["function"]["name"] == "draft_scheduled_task"]
+        self.assertIn("choose Pause or Delete", draft["description"])
+        self.assertIn("Never instruct a scheduled run to delete itself", draft["description"])
+        items = self.rpc(self.stream, 8, "threads.items", {"threadId": tid})["result"]["items"]
+        self.assertFalse(any(i["type"] == "notice" and i["level"] == "error" for i in items))
+        self.assertEqual([item["stopReason"] for item in items if item["type"] == "turn_end"], ["end_turn"])
+        from history_contracts import facts_path
+        facts = facts_path(self.workspace, tid.split(":", 1)[1]).read_bytes().splitlines()
+        self.assertIn("turn.complete", [json.loads(line)["type"] for line in facts])
+        self.assertFalse(any(b"run.tool_refusal_cycle" in line for line in facts))
+        self.assertEqual(self.rpc(self.stream, 9, "tasks", {"action": "list"})["result"], saved | {"savedId": None})
+        paused = self.rpc(self.stream, 3, "tasks", {"action": "pause", "id": task_id, "paused": True})
+        self.assertTrue(paused["result"]["tasks"][0]["paused"])
+        self.assertIn("error", self.rpc(self.stream, 4, "tasks", {"action": "delete", "id": "missing"}))
+        deleted = self.rpc(self.stream, 5, "tasks", {"action": "delete", "id": task_id})
+        self.assertEqual(deleted["result"]["tasks"], [])
+        self.assertEqual(self.rpc(self.stream, 6, "tasks", {"action": "list"})["result"]["tasks"], [])
+
     def test_codex_one_time_selection_resumes_and_sends_once(self):
         desktop.write_rollout(self.root, self.workspace)
         old = self.root / "older"

@@ -7,6 +7,7 @@ import net;
 import net.ws;
 import json;
 import path;
+import time;
 import uuid;
 import channel;
 import text.unicode;
@@ -863,6 +864,203 @@ fn extract_content(params: json::Node?, agent: const u8[:], out: u8[>..]&, block
     return (out.len > 0 || image) && out.len <= 1048576 && blocks.len <= 8384512;
 }
 
+fn start_thread(hub: Hub&, cidx: i64, id: const u8[:], input: json::Node?, workspace: const u8[:],
+                state: const u8[:], product: const u8[:], native_id: u8[>..]&, next_tasks: u8[>..]&) -> bool {
+    let automatic = cidx < 0;
+    let sock = if automatic { -1 } else { hub.clients[cidx].socket };
+    let task_run = next_tasks.len > 0;
+    let requested_agent = value::text(input, "agentId");
+    let agent_id = if requested_agent.len > 0 { requested_agent } else { "aster" };
+    var text: u8[>..] = [];
+    var blocks: u8[>..] = [];
+    if !extract_content(input, agent_id, text, blocks) {
+        if !automatic { send_text(sock, str("{\"id\":", id[..], ",\"error\":{\"code\":\"bad_request\",\"message\":\"Missing, unsupported or oversized message content\"}}")); }
+        return false;
+    }
+    if !desktopharness::known(agent_id) {
+        if !automatic { send_text(sock, str("{\"id\":", id[..], ",\"error\":{\"code\":\"agent_unavailable\",\"message\":\"Unknown harness\"}}")); }
+        return false;
+    }
+    var discovered_binary: u8[>..] = [];
+    if !desktopharness::settings(state, agent_id).enabled {
+        if !automatic { reply_rpc_error(sock, id[..], "agent_unavailable", "Harness is disabled"); }
+        return false;
+    }
+    let installed = agent_id == "aster" || desktopharness::resolve_binary(agent_id, discovered_binary, state);
+    if !installed {
+        if !automatic { send_text(sock, str("{\"id\":", id[..], ",\"error\":{\"code\":\"agent_unavailable\",\"message\":", value::quoted(str("Harness is not installed: ", agent_id)[..]), "}}")); }
+        return false;
+    }
+    let req_cwd = value::text(input, "cwd");
+    let base = if req_cwd.len > 0 { req_cwd } else { workspace };
+    let opts = json::member(input, "options");
+    let model = value::text(opts, "model");
+    let mode = value::text(opts, "mode");
+    let slot = alloc_live(hub);
+    if slot < 0 {
+        if !automatic { send_text(sock, str("{\"id\":", id[..], ",\"error\":{\"code\":\"busy\",\"message\":\"Too many active threads\"}}")); }
+        return false;
+    }
+    var acp_bin: u8[>..] = [];
+    let has_acp = desktopharness::is_acp(agent_id) && ((agent_id == "aster" && desktopacp::find_acp_binary(acp_bin)) || (agent_id != "aster" && discovered_binary.len > 0));
+    if task_run {
+        if !has_acp && agent_id != "claude" && agent_id != "codex" && agent_id != "gemini" {
+            if !automatic { reply_rpc_error(sock, id[..], "agent_unavailable", "Task harness unavailable"); }
+            return false;
+        }
+        if !desktopcatalog::persist_tasks(state, next_tasks[..]) {
+            if !automatic { reply_rpc_error(sock, id[..], "internal", "Unable to record task run"); }
+            return false;
+        }
+    }
+    clear_thread_items(hub, slot);
+    hub.commands_start[slot] = 0;
+    hub.commands_len[slot] = 0;
+    var cmd_ch = channel::ByteChannel { id: 0 };
+    var ready_ch = channel::ByteChannel { id: 0 };
+    var worker: i64 = 0;
+    var acp_started = false;
+    var quick_state: u8[>..] = [];
+    desktopacp::quick_chat_root(state, quick_state);
+    let runtime_state = if agent_id == "aster" { quick_state[..] } else { state };
+    if has_acp && agent_id == "aster" {
+        let mode_val = if mode.len > 0 { str(mode) } else { str("yolo") };
+        let claimed = claim_standby(hub, slot, base, native_id[..], true, model, mode_val[..], blocks[..], false, false,
+            workspace, state, product, cmd_ch, ready_ch, worker);
+        if !claimed {
+            cmd_ch = channel::open_bytes(32, 1048576);
+            let launch = desktopacp::Launch {
+                slot: slot,
+                agent_id: agent_id,
+                cwd: base,
+                state: state,
+                session_id: native_id[..],
+                new_session: true,
+                model: model,
+                mode: mode_val[..],
+                prompt: blocks[..],
+                product: product,
+                cmd_ch: cmd_ch,
+                ready_ch: channel::ByteChannel { id: 0 },
+            };
+            worker = thread_spawn(desktopacp::session_worker, copy(launch));
+        }
+        acp_started = true;
+    } else if agent_id == "gemini" || (desktopharness::is_acp(agent_id) && agent_id != "aster") {
+        cmd_ch = channel::open_bytes(32, 1048576);
+        let launch = desktopacp::Launch {
+            slot: slot,
+            agent_id: agent_id,
+            cwd: base,
+            state: state,
+            session_id: native_id[..],
+            new_session: true,
+            model: model,
+            mode: if mode.len > 0 { str(mode) } else { "yolo" },
+            prompt: blocks[..],
+            product: product,
+            cmd_ch: cmd_ch,
+            ready_ch: channel::ByteChannel { id: 0 },
+        };
+        worker = thread_spawn(desktopacp::session_worker, copy(launch));
+        acp_started = true;
+    } else if agent_id == "claude" {
+        cmd_ch = channel::open_bytes(32, 1048576);
+        let launch = desktopclaude::Launch { slot: slot, cwd: base, state: state, session_id: native_id[..], model: model, mode: if mode.len > 0 { str(mode) } else { "default" }, prompt: text[..], cmd_ch: cmd_ch, ready_ch: channel::ByteChannel { id: 0 } };
+        worker = thread_spawn(desktopclaude::session_worker, copy(launch));
+        acp_started = true;
+    } else if agent_id == "codex" {
+        cmd_ch = channel::open_bytes(32, 1048576);
+        let launch = desktopcodex::Launch { slot: slot, cwd: base, state: state, session_id: native_id[..], model: model, mode: if mode.len > 0 { str(mode) } else { "default" }, prompt: text[..], cmd_ch: cmd_ch, ready_ch: channel::ByteChannel { id: 0 } };
+        worker = thread_spawn(desktopcodex::session_worker, copy(launch));
+        acp_started = true;
+    }
+    if !acp_started {
+        if cmd_ch.id != 0 {
+            channel::close(cmd_ch);
+            channel::release(cmd_ch);
+        }
+        let facts = str("{\"seq\":1,\"type\":\"user.message\",\"key\":\"m-1\",\"cause\":null,\"payload\":{\"kind\":\"text\",\"text\":",
+            value::quoted(text)[..], "}}\n");
+        let history = str("{\"role\":\"user\",\"content\":", value::quoted(text)[..], "}");
+        var dir: u8[>..] = [];
+        if !store::create(runtime_state, base, native_id, "k", dir, "interactive", facts, history) {
+            send_text(sock, str("{\"id\":", id[..], ",\"error\":{\"code\":\"internal\",\"message\":\"Unable to create K session\"}}"));
+            return false;
+        }
+    }
+    let thread_id = str(agent_id, ":", native_id[..]);
+    hub.threads[slot] = LiveThread {
+        active: true,
+        agent_id: agent_id,
+        turn_state: if acp_started { 1 } else { 0 },
+        seq: 0,
+        ordinal: 1,
+        turn_counter: 1,
+        active_msg_slot: -1,
+        active_thought_slot: -1,
+        cmd_ch: if acp_started { cmd_ch } else { channel::ByteChannel { id: 0 } },
+        worker_thread: worker,
+        acp_alive: acp_started,
+        created_here: true,
+        release_after_turn: automatic,
+        ..
+    };
+    hub.threads[slot].id.append(thread_id[..]);
+    hub.threads[slot].native_id.append(native_id[..]);
+    hub.threads[slot].cwd.append(base);
+    hub.threads[slot].current_turn_id.append("m-1");
+    hub.threads[slot].preview.append(text[..min(text.len, 240)]);
+    var initial_title: u8[>..] = [];
+    if task_run { initial_title.append(value::text(input, "title")); }
+    else { desktopdata::default_title_from_text(text[..], initial_title); }
+    if initial_title.len > 0 { hub.threads[slot].title.append(initial_title[..]); }
+    if model.len > 0 { hub.threads[slot].model.append(model); }
+    if mode.len > 0 { hub.threads[slot].mode.clear(); hub.threads[slot].mode.append(mode); }
+    let user_item = str("{\"id\":\"m-1\",\"ordinal\":1,\"ts\":null,\"turnId\":\"m-1\",\"type\":\"user_message\",\"content\":", blocks[..], "}");
+    push_item(hub, slot, 1, "", user_item[..]);
+    var items_arr: u8[>..] = [];
+    format_items_array(hub, slot, items_arr);
+    if !acp_started {
+        desktopdata::save_items_snapshot(runtime_state, base, native_id[..], items_arr[..]);
+        desktopdata::save_default_title(runtime_state, base, native_id[..], hub.threads[slot].title[..]);
+    }
+    if !automatic { subscribe_client(hub.clients[cidx], thread_id[..], 0); }
+    var summary: u8[>..] = [];
+    format_live_summary(hub.threads[slot], summary);
+    if !automatic {
+        if task_run {
+            send_text(sock, str("{\"id\":", id[..], ",\"result\":{\"savedId\":null,\"tasks\":", next_tasks[..], "}}"));
+        } else {
+            send_text(sock, str("{\"id\":", id[..], ",\"result\":{\"thread\":", summary[..],
+                ",\"items\":{\"items\":", items_arr[..], ",\"hasMore\":false}}}"));
+        }
+    }
+    broadcast_all(hub, str("{\"event\":\"threads.upserted\",\"data\":{\"threads\":[", summary[..], "]}}")[..]);
+    return true;
+}
+
+fn dispatch_due(hub: Hub&, workspace: const u8[:], state: const u8[:], product: const u8[:], at: i64) {
+    var id: u8[>..] = [];
+    desktopcatalog::due_task(state, at, id);
+    if id.len == 0 { return; }
+    var native: u8[>..] = [];
+    uuid::format(uuid::v4(), native);
+    var start: u8[>..] = [];
+    var next: u8[>..] = [];
+    if desktopcatalog::prepare_run(state, id[..], native[..], start, next, true) {
+        var nodes: json::Node[>..] = [];
+        var decoded: u8[>..] = [];
+        let params, err = json::parse(start, nodes, decoded);
+        if params && err.len == 0 && start_thread(hub, -1, "", params, workspace, state, product, native, next) { return; }
+    }
+    // A missing executable or removed project must not block later tasks.
+    next.clear();
+    if desktopcatalog::prepare_run(state, id[..], "", start, next, true, true) {
+        desktopcatalog::persist_tasks(state, next[..]);
+    }
+}
+
 fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx: i64, payload: const u8[:],
               workspace: const u8[:], state: const u8[:], product: const u8[:], secret: const u8[:]) {
     let sock = hub.clients[cidx].socket;
@@ -1284,159 +1482,32 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
         send_text(sock, str("{\"id\":", id[..], ",\"result\":", out[..], "}"));
         return;
     }
-    if method == "threads.start" {
-        var text: u8[>..] = [];
-        var blocks: u8[>..] = [];
-        if !extract_content(params, value::text(params, "agentId"), text, blocks) {
-            send_text(sock, str("{\"id\":", id[..], ",\"error\":{\"code\":\"bad_request\",\"message\":\"Missing message content\"}}"));
-            return;
-        }
-        let requested_agent = value::text(params, "agentId");
-        let agent_id = if requested_agent.len > 0 { requested_agent } else { "aster" };
-        if !desktopharness::known(agent_id) {
-            send_text(sock, str("{\"id\":", id[..], ",\"error\":{\"code\":\"agent_unavailable\",\"message\":\"Unknown harness\"}}"));
-            return;
-        }
-        if !desktopharness::settings(state, agent_id).enabled {
-            reply_rpc_error(sock, id[..], "agent_unavailable", "Harness is disabled");
-            return;
-        }
-        var discovered_binary: u8[>..] = [];
-        let installed = agent_id == "aster" || desktopharness::resolve_binary(agent_id, discovered_binary, state);
-        if !installed {
-            send_text(sock, str("{\"id\":", id[..], ",\"error\":{\"code\":\"agent_unavailable\",\"message\":", value::quoted(str("Harness is not installed: ", agent_id)[..]), "}}"));
-            return;
-        }
-        let req_cwd = value::text(params, "cwd");
-        let base = if req_cwd.len > 0 { req_cwd } else { workspace };
-        let opts = json::member(params, "options");
-        let model = value::text(opts, "model");
-        let mode = value::text(opts, "mode");
-        let slot = alloc_live(hub);
-        if slot < 0 {
-            send_text(sock, str("{\"id\":", id[..], ",\"error\":{\"code\":\"busy\",\"message\":\"Too many active threads\"}}"));
-            return;
-        }
-        clear_thread_items(hub, slot);
-        hub.commands_start[slot] = 0;
-        hub.commands_len[slot] = 0;
-        var acp_bin: u8[>..] = [];
-        let has_acp = desktopharness::is_acp(agent_id) && ((agent_id == "aster" && desktopacp::find_acp_binary(acp_bin)) || (agent_id != "aster" && discovered_binary.len > 0));
+    if method == "tasks" && hub.clients[cidx].lan {
+        reply_rpc_error(sock, id[..], "forbidden", "Tasks require a local connection");
+        return;
+    }
+    let manual = method == "tasks" && value::text(params, "action") == "run";
+    if method == "threads.start" || manual {
         var native_id: u8[>..] = [];
         uuid::format(uuid::v4(), native_id);
-        var cmd_ch = channel::ByteChannel { id: 0 };
-        var ready_ch = channel::ByteChannel { id: 0 };
-        var worker: i64 = 0;
-        var acp_started = false;
-        var quick_state: u8[>..] = [];
-        desktopacp::quick_chat_root(state, quick_state);
-        let runtime_state = if agent_id == "aster" { quick_state[..] } else { state };
-        if has_acp && agent_id == "aster" {
-            let mode_val = if mode.len > 0 { str(mode) } else { str("yolo") };
-            let claimed = claim_standby(hub, slot, base, native_id[..], true, model, mode_val[..], blocks[..], false, false,
-                workspace, state, product, cmd_ch, ready_ch, worker);
-            if !claimed {
-                cmd_ch = channel::open_bytes(32, 1048576);
-                let launch = desktopacp::Launch {
-                    slot: slot,
-                    agent_id: agent_id,
-                    cwd: base,
-                    state: state,
-                    session_id: native_id[..],
-                    new_session: true,
-                    model: model,
-                    mode: mode_val[..],
-                    prompt: blocks[..],
-                    product: product,
-                    cmd_ch: cmd_ch,
-                    ready_ch: channel::ByteChannel { id: 0 },
-                };
-                worker = thread_spawn(desktopacp::session_worker, copy(launch));
-            }
-            acp_started = true;
-        } else if agent_id == "gemini" || (desktopharness::is_acp(agent_id) && agent_id != "aster") {
-            cmd_ch = channel::open_bytes(32, 1048576);
-            let launch = desktopacp::Launch {
-                slot: slot,
-                agent_id: agent_id,
-                cwd: base,
-                state: state,
-                session_id: native_id[..],
-                new_session: true,
-                model: model,
-                mode: if mode.len > 0 { str(mode) } else { "yolo" },
-                prompt: blocks[..],
-                product: product,
-                cmd_ch: cmd_ch,
-                ready_ch: channel::ByteChannel { id: 0 },
-            };
-            worker = thread_spawn(desktopacp::session_worker, copy(launch));
-            acp_started = true;
-        } else if agent_id == "claude" {
-            cmd_ch = channel::open_bytes(32, 1048576);
-            let launch = desktopclaude::Launch { slot: slot, cwd: base, state: state, session_id: native_id[..], model: model, mode: if mode.len > 0 { str(mode) } else { "default" }, prompt: text[..], cmd_ch: cmd_ch, ready_ch: channel::ByteChannel { id: 0 } };
-            worker = thread_spawn(desktopclaude::session_worker, copy(launch));
-            acp_started = true;
-        } else if agent_id == "codex" {
-            cmd_ch = channel::open_bytes(32, 1048576);
-            let launch = desktopcodex::Launch { slot: slot, cwd: base, state: state, session_id: native_id[..], model: model, mode: if mode.len > 0 { str(mode) } else { "default" }, prompt: text[..], cmd_ch: cmd_ch, ready_ch: channel::ByteChannel { id: 0 } };
-            worker = thread_spawn(desktopcodex::session_worker, copy(launch));
-            acp_started = true;
-        }
-        if !acp_started {
-            if cmd_ch.id != 0 {
-                channel::close(cmd_ch);
-                channel::release(cmd_ch);
-            }
-            let facts = str("{\"seq\":1,\"type\":\"user.message\",\"key\":\"m-1\",\"cause\":null,\"payload\":{\"kind\":\"text\",\"text\":",
-                value::quoted(text)[..], "}}\n");
-            let history = str("{\"role\":\"user\",\"content\":", value::quoted(text)[..], "}");
-            var dir: u8[>..] = [];
-            if !store::create(runtime_state, base, native_id, "k", dir, "interactive", facts, history) {
-                send_text(sock, str("{\"id\":", id[..], ",\"error\":{\"code\":\"internal\",\"message\":\"Unable to create K session\"}}"));
+        var start: u8[>..] = [];
+        var next_tasks: u8[>..] = [];
+        var task_nodes: json::Node[>..] = [];
+        var task_decoded: u8[>..] = [];
+        if manual {
+            if !desktopcatalog::prepare_run(state, value::text(params, "id"), native_id[..], start, next_tasks) {
+                reply_rpc_error(sock, id[..], "bad_request", "Missing or invalid task");
                 return;
             }
+            let launch_params, parse_err = json::parse(start, task_nodes, task_decoded);
+            if parse_err.len > 0 || !launch_params {
+                reply_rpc_error(sock, id[..], "bad_request", "Invalid task launch");
+                return;
+            }
+            start_thread(hub, cidx, id[..], launch_params, workspace, state, product, native_id, next_tasks);
+        } else {
+            start_thread(hub, cidx, id[..], params, workspace, state, product, native_id, next_tasks);
         }
-        let thread_id = str(agent_id, ":", native_id[..]);
-        hub.threads[slot] = LiveThread {
-            active: true,
-            agent_id: agent_id,
-            turn_state: if acp_started { 1 } else { 0 },
-            seq: 0,
-            ordinal: 1,
-            turn_counter: 1,
-            active_msg_slot: -1,
-            active_thought_slot: -1,
-            cmd_ch: if acp_started { cmd_ch } else { channel::ByteChannel { id: 0 } },
-            worker_thread: worker,
-            acp_alive: acp_started,
-            created_here: true,
-            ..
-        };
-        hub.threads[slot].id.append(thread_id[..]);
-        hub.threads[slot].native_id.append(native_id[..]);
-        hub.threads[slot].cwd.append(base);
-        hub.threads[slot].current_turn_id.append("m-1");
-        hub.threads[slot].preview.append(text[..min(text.len, 240)]);
-        var initial_title: u8[>..] = [];
-        desktopdata::default_title_from_text(text[..], initial_title);
-        if initial_title.len > 0 { hub.threads[slot].title.append(initial_title[..]); }
-        if model.len > 0 { hub.threads[slot].model.append(model); }
-        if mode.len > 0 { hub.threads[slot].mode.clear(); hub.threads[slot].mode.append(mode); }
-        let user_item = str("{\"id\":\"m-1\",\"ordinal\":1,\"ts\":null,\"turnId\":\"m-1\",\"type\":\"user_message\",\"content\":", blocks[..], "}");
-        push_item(hub, slot, 1, "", user_item[..]);
-        var items_arr: u8[>..] = [];
-        format_items_array(hub, slot, items_arr);
-        if !acp_started {
-            desktopdata::save_items_snapshot(runtime_state, base, native_id[..], items_arr[..]);
-            desktopdata::save_default_title(runtime_state, base, native_id[..], hub.threads[slot].title[..]);
-        }
-        subscribe_client(hub.clients[cidx], thread_id[..], 0);
-        var summary: u8[>..] = [];
-        format_live_summary(hub.threads[slot], summary);
-        send_text(sock, str("{\"id\":", id[..], ",\"result\":{\"thread\":", summary[..],
-            ",\"items\":{\"items\":", items_arr[..], ",\"hasMore\":false}}}"));
-        broadcast_all(hub, str("{\"event\":\"threads.upserted\",\"data\":{\"threads\":[", summary[..], "]}}")[..]);
         return;
     }
     if method == "threads.open" {
@@ -3080,12 +3151,18 @@ thread_fn async_rpc_worker(task: AsyncRpcTask) {
 // Single-owner central event loop. Serializes all WebSocket writes and owns all mutable state.
 fn event_loop(workspace: const u8[:], state: const u8[:], product: const u8[:], secret: const u8[:]) {
     var hub = Hub { .. };
-    var connection: i64 = 0;
     var ko = desktopkoffice::Bridge { .. };
     var ko_peer = rpc::Peer { .. };
     spawn_standby(hub, workspace, state, product);
+    var connection: i64 = 0;
+    var checked_at: i64 = 0;
     loop {
         poll_standby(hub);
+        let at = time::wall_ns() / 1000000;
+        if at < checked_at || at - checked_at >= 1000 {
+            checked_at = at;
+            dispatch_due(hub, workspace, state, product, at);
+        }
         let ev, available = qget<desktopev::HostEvent>(100);
         if !available { continue; }
         if ev.kind == desktopev::WS_OPENED {

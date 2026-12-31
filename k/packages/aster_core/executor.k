@@ -264,11 +264,15 @@ fn authorize(run: const agent::Run&, call: const model::Call&, raw: const u8[:],
 
 // Only validate the draft. The local scheduler owns timezone, cron semantics and persistence.
 fn valid_task_draft(args: json::Node?) -> bool {
-    if !value::fields(args, " title prompt repeat expression ") { return false; }
+    if !value::fields(args, " title prompt repeat expression remainingRuns ") { return false; }
     let title = value::text(args, "title");
     let prompt = value::text(args, "prompt");
     let rule = value::text(args, "expression");
     let repeat = value::text(args, "repeat");
+    if json::member(args, "remainingRuns") {
+        let count = value::number(args, "remainingRuns");
+        if repeat == "once" || count < 1 || count > 525600 { return false; }
+    }
     if trim(title).len == 0 || title.len > 512 || trim(prompt).len == 0 || prompt.len > 32768 ||
        rule.len == 0 || rule.len > 128 { return false; }
     if repeat == "once" {
@@ -300,7 +304,7 @@ fn invoke(run: const agent::Run&, name: const u8[:], args: json::Node?, out: u8[
             out.append("Task draft unavailable or invalid. Nothing was scheduled. Do not use an OS scheduler.");
             return false;
         }
-        out.append("Draft ready for review. Nothing is scheduled until the user opens the draft and saves it in the app. Do not create another task or use an OS scheduler.");
+        out.append("Draft ready for review. Nothing is scheduled until the user opens the draft and saves it in the app. Each run starts a new chat. To pause or delete it, open Tasks, select the task and choose Pause or Delete. Do not create another task or use an OS scheduler.");
         return true;
     }
     for item in run.surfaces {

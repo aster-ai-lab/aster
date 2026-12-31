@@ -29,6 +29,9 @@ fn test_task_draft_accepts_only_display_fields_and_a_bounded_schedule() {
     assert(valid_draft(str(start, """"cron","expression":"10 * * * *"}""")));
     assert(valid_draft(str(start, """"once","expression":"2028-02-29T16:00"}""")));
     assert(valid_draft(str(start, """"interval","expression":"525600"}""")));
+    assert(valid_draft(str(start, """"interval","expression":"1","remainingRuns":5}""")));
+    assert(!valid_draft(str(start, """"cron","expression":"10 * * * *","remainingRuns":0}""")));
+    assert(!valid_draft(str(start, """"once","expression":"2028-02-29T16:00","remainingRuns":5}""")));
     assert(!valid_draft(str(start, """"interval","expression":"525601"}""")));
     assert(!valid_draft(str(start, """"interval","expression":"0"}""")));
     assert(!valid_draft(str(start, """"once","expression":"2027-02-29T16:00"}""")));
