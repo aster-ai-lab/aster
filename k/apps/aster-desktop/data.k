@@ -596,7 +596,7 @@ fn search_threads(cwd: const u8[:], state: const u8[:], query: const u8[:], out:
 }
 
 // Dynamic model & permission mode catalog loaded directly from K aster_core.config + accounts!
-fn agent_options(cwd: const u8[:], product: const u8[:], out: u8[>..]&, active_mode: const u8[:] = "yolo") {
+fn agent_options(cwd: const u8[:], product: const u8[:], out: u8[>..]&, active_mode: const u8[:] = "yolo") -> u8[>..] {
     var cat = config::Catalog { desktop: true, .. };
     if config::env_flag("ASTER_STRICT_ISOLATION") { config::enable_strict_isolation(cat); }
     var overlays: u8[][>..] = [];
@@ -605,6 +605,11 @@ fn agent_options(cwd: const u8[:], product: const u8[:], out: u8[>..]&, active_m
         env("TOWORK_ACL", cfg_file);
     }
     config::load(cat, cwd, cfg_file[..], overlays);
+    if cat.error.len > 0 {
+        // Reading saved threads must remain possible without a usable catalogue.
+        out.append("{\"options\":[],\"commands\":[],\"needsSession\":false}");
+        return copy(cat.error);
+    }
     accounts::load(cat);
     config::select_default(cat);
 
@@ -648,6 +653,7 @@ fn agent_options(cwd: const u8[:], product: const u8[:], out: u8[>..]&, active_m
     out.append("{\"name\":\"status\",\"description\":\"Show current session status\",\"inputHint\":null},");
     out.append("{\"name\":\"help\",\"description\":\"Show available commands\",\"inputHint\":null}");
     out.append("],\"needsSession\":false}");
+    return copy(cat.error);
 }
 
 struct Notifications {

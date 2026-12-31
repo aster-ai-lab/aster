@@ -868,7 +868,11 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
         let req_cwd = value::text(params, "cwd");
         let base = if req_cwd.len > 0 { req_cwd } else { workspace };
         var out: u8[>..] = [];
-        desktopdata::agent_options(base, product, out);
+        let issue = desktopdata::agent_options(base, product, out);
+        if issue.len > 0 {
+            reply_rpc_error(sock, id[..], "invalid_config", issue[..]);
+            return;
+        }
         send_text(sock, str("{\"id\":", id[..], ",\"result\":", out[..], "}"));
         return;
     }

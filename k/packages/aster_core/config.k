@@ -204,7 +204,7 @@ fn headers(input: acl::Scanner&, target: u8[..4096]&, trusted: bool) -> bool {
     }
 }
 
-fn read_limits(input: acl::Scanner&, model: Model&) -> bool {
+fn read_limits(input: acl::Scanner&, cat: Catalog&, model: i64) -> bool {
     if acl::next(input).tag != '{' { return false; }
     loop {
         let key = acl::next(input);
@@ -215,11 +215,14 @@ fn read_limits(input: acl::Scanner&, model: Model&) -> bool {
         if !acl::scalar(input, false, text) { return false; }
         if key.raw != "context" && key.raw != "output" { continue; }
         let n, ok = parse_int(text);
-        if !ok || n < 0 { return false; }
+        if !ok || n < 0 {
+            format(cat.error, "Invalid limit.", key.raw, " for model ", model_id(cat, model)[..], ". Expected a non-negative integer.");
+            return false;
+        }
         // Historical Desktop configs and UI defaults serialize an unspecified
         // window as 0. Keep negative values fail-closed.
         if n == 0 { continue; }
-        if key.raw == "context" { model.context = n; } else { model.max_output = n; }
+        if key.raw == "context" { cat.models[model].context = n; } else { cat.models[model].max_output = n; }
     }
 }
 
@@ -283,7 +286,7 @@ fn provider_block(input: acl::Scanner&, cat: Catalog&, p: i64, trusted: bool) ->
             continue;
         }
         if model >= 0 && field.raw == "limit" {
-            if !read_limits(input, cat.models[model]) { return false; }
+            if !read_limits(input, cat, model) { return false; }
             continue;
         }
         if field.raw == "headers" {
@@ -669,7 +672,9 @@ fn state(cat: const Catalog&, selected: i64, effort: const u8[:] = "") -> u8[>..
 fn load_file(cat: Catalog&, file: const u8[:], trusted: bool) -> bool {
     var source: u8[>..] = [];
     if !store::read_bounded(file, 1048576, source) || !unicode::valid_utf8(source) { return false; }
-    return parse(source, cat, trusted);
+    if parse(source, cat, trusted) { return true; }
+    if trusted && cat.error.len > 0 { format(cat.error, " File: ", file); }
+    return false;
 }
 
 fn admit_dirs(workspace: const u8[:], dirs: const u8[:], accepted: u8[>..]&, dropped: u8[>..]&) {
@@ -731,7 +736,7 @@ fn load(cat: Catalog&, workspace: const u8[:], config_file: const u8[:], overlay
         }
     }
     if !load_file(cat, file, true) {
-        cat.error.append("Cannot read trusted model configuration. Check ~/.aster/config.acl or ASTER_CONFIG.");
+        if cat.error.len == 0 { format(cat.error, "Cannot read trusted model configuration. File: ", file); }
         return;
     }
     var canonical: u8[>..] = [];
@@ -754,7 +759,10 @@ fn load(cat: Catalog&, workspace: const u8[:], config_file: const u8[:], overlay
         }
     }
     for overlay in overlays {
-        if !load_file(cat, overlay, true) { cat.error.append("Invalid trusted configuration overlay"); return; }
+        if !load_file(cat, overlay, true) {
+            if cat.error.len == 0 { cat.error.append("Invalid trusted configuration overlay"); }
+            return;
+        }
     }
     if cat.strict_isolation { cat.deny_imports = true; }
     if cat.deny_imports { cat.imports = Imports { .. }; }

@@ -14,7 +14,7 @@ path	aster_web	packages/aster_web			c9db94246bdabc0595e15129dfa5942e5360c428104b
 path	aster_office	packages/aster_office			df464c906e9bb901d9742d538b253cc5abc7b21919ca4a6a0807710feb8bd51f	
 path	aster_vec	packages/aster_vec			6fb0a6e873b6667a5b1aabbeac23b338a6434356dedd237f8a6d591432280310	
 path	aster_embedding	packages/aster_embedding			8d4d3eb787d8269e84a774865b7947aedf0f473e467801ca02e1421f3cc21039	
-path	aster_core	packages/aster_core			f1a87cfde8eb04ec60cdf71d5398fab7d2a169a34620c110d15524d356f1d642	
+path	aster_core	packages/aster_core			d0e4933d71e3cdd64329a582c1becd2ed2934281e2364c2fc61f4976d175813c	
 path	aster_moli	packages/aster_moli			2bc09af5d5ab6094839370ea40637f7267f81b2d40864187a073acec3a29fbc0	
 path	aster_sdk	packages/aster_sdk			8324815eaa56156640b3bb3b0b91b09266c27197cb526b6c8e8cd01511321ae5	
 path	aster_release	packages/aster_release			25804c5a30350346c2b1f46b33ec7e866854d4d9d65684bffd238b246f299955	
@@ -38,4 +38,4 @@ edge	0	16	run
 edge	0	17	run	
 edge	0	18	run	
 edge	0	19	run	
-checksum	092837410ecdc6d8b8e5a2ac50fa9cf4e39f595d1c4ff81f4739f830c0c0ceb5
+checksum	c5224a052302fb9d3ca8ce70c327bf496f11a00dc4a2532864ed5ec72c687d36

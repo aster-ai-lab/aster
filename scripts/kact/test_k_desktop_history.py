@@ -133,6 +133,36 @@ class DesktopHistory(unittest.TestCase):
         self.assertTrue(all("403" in e["text"] for e in errors))
         self.assertNotIn("private fixture error", json.dumps(items))
 
+    def test_catalog_reports_invalid_limit_and_accepts_zero(self):
+        with tempfile.TemporaryDirectory(prefix="Catalog 配置 ") as tmp:
+            self.root = Path(tmp).resolve()
+            self.seq = 0
+            self.env = replay.test_environment(self.root, 9)
+            self.env.update(ASTER_DESKTOP_TOKEN="test-history", ASTER_DESKTOP_STATE=str(self.root / "state"),
+                            ASTER_ACP_BIN=str(Path(os.environ["ASTER_K_PAIR"]).resolve() / ("aster-acp" + EXE)))
+            config = Path(self.env["ASTER_CONFIG"])
+            acl = ('default_model="local/base"\nproviders "local" { api_key="private-fixture" '
+                   'base_url="http://127.0.0.1:9/v1" models "base" {} '
+                   'models "extra" { limit = { context = 0, output = 2048 } } }\n')
+            config.write_text(acl, encoding="utf-8")
+            with self.connected():
+                options = self.rpc("agents.options", agentId="aster")["options"]
+                model = next(o for o in options if o["id"] == "model")
+                self.assertEqual(model["currentValue"], "local/base")
+                self.assertIn("local/extra", json.dumps(model["choices"]))
+                for field in ("context", "output"):
+                    bad = acl.replace(field + " = " + ("0" if field == "context" else "2048"), field + " = -1")
+                    config.write_text(bad, encoding="utf-8")
+                    reply = self.request("agents.options", agentId="aster")
+                    self.assertIn("error", reply)
+                    message = reply["error"]["message"]
+                    for part in (config.name, "local/extra", "limit." + field):
+                        self.assertIn(part, message)
+                    self.assertNotIn("private-fixture", json.dumps(reply))
+                    self.assertEqual(config.read_text(encoding="utf-8"), bad)
+                config.write_text(acl, encoding="utf-8")
+                self.assertEqual(self.rpc("agents.options", agentId="aster")["options"], options)
+
     def test_project_retry_survives_two_restarts(self):
         with tempfile.TemporaryDirectory(prefix="Desktop 回放 ") as tmp, \
                 replay.ThreadingHTTPServer(("127.0.0.1", 0), Model) as model:
