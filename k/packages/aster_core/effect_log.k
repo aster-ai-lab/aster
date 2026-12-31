@@ -375,6 +375,10 @@ fn decode(log: Journal&, line: const u8[:]) -> bool {
         let action = value::text(body, "kind");
         let confirmation = value::flag(json::member(body, "call"), "needs_confirmation");
         log.resumable = (action == "tool" && !confirmation) || action == "compact";
+    } else if kind == "model.failed" {
+        let status = value::number(body, "http_status", -1);
+        if status < 400 || status > 599 { return false; }
+        log.resumable = false;
     } else if kind == "turn.complete" || kind == "turn.yielded" { log.resumable = false; }
     if kind == "aster.standing-context" {
         let context = value::text(body, "context");

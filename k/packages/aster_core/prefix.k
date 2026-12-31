@@ -79,7 +79,7 @@ fn project_interruption(journal: const effects::Journal&, history: u8[>..]&, pro
         // Keep the first unsaved request across consecutive interruptions.
         // A persisted pause still needs its original prompt for explicit resume.
         if entry.kind[..] == "user" && (after < 0 || first < 0 || log.rows[first].end <= after) { first = i; }
-        if entry.kind[..] == "turn_complete" { first = -1; }
+        if entry.kind[..] == "turn_complete" || entry.kind[..] == "turn_failed" { first = -1; }
     }
     if first < 0 { return false; }
     var at_user = false;
@@ -145,8 +145,16 @@ fn compact_prefix(history: u8[>..]&, item: json::Node?) -> bool {
 }
 
 fn checkpoint(log: const Log&, marker: i64, history: u8[>..]&, turns: i64&) -> bool {
+    var before_user = history.len;
+    var prior_turns = turns;
     for i in 0..marker {
         let row = log.rows[i];
+        if row.kind[..] == "turn_failed" {
+            if before_user > history.len { return false; }
+            history.resize(before_user, 0);
+            turns = prior_turns;
+            continue;
+        }
         if row.kind[..] == "legacy_history" { return false; }
         let raw = log.payloads[row.offset..row.offset+row.length];
         var nodes: json::Node[>..] = [];
@@ -154,7 +162,11 @@ fn checkpoint(log: const Log&, marker: i64, history: u8[>..]&, turns: i64&) -> b
         let item, err = json::parse(raw, nodes, data);
         if err.len != 0 { return false; }
         if row.kind[..] == "user" || row.kind[..] == "assistant" {
-            if row.kind[..] == "user" { turns++; }
+            if row.kind[..] == "user" {
+                before_user = history.len;
+                prior_turns = turns;
+                turns++;
+            }
             message(history, row.kind, value::text(item, "text"));
         } else if row.kind[..] == "tool" {
             if !tool_messages(history, item) { return false; }

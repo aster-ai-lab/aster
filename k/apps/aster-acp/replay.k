@@ -97,6 +97,10 @@ fn replay_entry(s: const Session&, row: const transcript::Row&, body: json::Node
                 pending .= pending.next;
             } else { replay_call(s, row, call, null, complete); }
         }
+    } else if kind == "turn_failed" {
+        let status = value::number(body, "http_status");
+        replay_frame(s, row, str("{\"sessionUpdate\":\"turn_failed\",\"httpStatus\":", status,
+            ",\"message\":\"Model request failed (HTTP ", status, ").\"}"), true);
     } else if kind == "turn_complete" {
         replay_frame(s, row, str("{\"sessionUpdate\":\"turn_complete\",\"terminal\":", value::quoted(value::text(body, "terminal"))[..],
             ",\"effectDigest\":", value::encode(json::member(body, "effect_digest"))[..],

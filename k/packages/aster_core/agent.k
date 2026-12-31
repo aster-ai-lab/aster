@@ -574,6 +574,14 @@ fn drive_inner(run: const Run&, log: effects::Journal&, history: u8[>..]&, total
                 if context::compact(run, log, history, totals, error, true) { continue; }
                 if sync::cancel_token_is_canceled(run.cancel) { return "cancelled"; }
             }
+            // Keep provider bodies out of both the transcript and the next model request.
+            if !run.unattended && totals.last_status >= 400 && totals.last_status <= 599 &&
+                !effects::append(log, "model.failed", str("failure:", log.seq + 1), "",
+                    str("{\"http_status\":", totals.last_status, "}")) {
+                error.clear();
+                error.append(effects::UNAVAILABLE);
+                totals.last_status = 0;
+            }
             return "error";
         }
         recovery = false;

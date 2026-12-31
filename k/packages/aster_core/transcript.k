@@ -149,7 +149,7 @@ fn finish_calls(log: Log&, group: Group&) -> bool {
 
 fn boundary(kind: const u8[:]) -> bool {
     return kind == "user.message" || kind == "model.turn" || kind == "question.answered" || kind == "turn.complete" ||
-        kind == "turn.yielded" || kind == "compaction.done" || kind == "compaction.pruned";
+        kind == "turn.yielded" || kind == "model.failed" || kind == "compaction.done" || kind == "compaction.pruned";
 }
 
 fn record(log: Log&, group: Group&, fact: json::Node?, end: i64) -> bool {
@@ -203,6 +203,11 @@ fn record(log: Log&, group: Group&, fact: json::Node?, end: i64) -> bool {
         } else if kind == "tool.result" && !collect_result(group, body) { return false; }
         if group.settled == group.expected.len { return finish_calls(log, group); }
         return true;
+    }
+    if kind == "model.failed" {
+        let status = value::number(body, "http_status", -1);
+        if status < 400 || status > 599 { return false; }
+        return keep(log, group, "turn_failed", str("{\"kind\":\"turn_failed\",\"http_status\":", status, "}"));
     }
     if kind == "question.answered" {
         log.question = false;

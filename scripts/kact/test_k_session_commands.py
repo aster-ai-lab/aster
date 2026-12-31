@@ -25,7 +25,8 @@ class SessionCommands(unittest.TestCase):
                f'base_url="http://127.0.0.1:{model.server_port}/v1" '
                'models "base" {} models "alt" { limit = { context = 0 } } }\n'
                'memory { llm_extraction=false }\n')
-        self.peer = self.enterContext(Peer(binary, Path(tmp.name).resolve(), acl=acl))
+        self.binary, self.root, self.acl = binary, Path(tmp.name).resolve(), acl
+        self.peer = self.enterContext(Peer(binary, self.root, acl=acl))
         self.sid = self.peer.rpc("session/new", dict(cwd=str(self.peer.workspace), mcpServers=[]))["result"]["sessionId"]
 
     def prompt(self, text):
@@ -55,3 +56,39 @@ class SessionCommands(unittest.TestCase):
         self.assertIn("/clear - Clear model context and keep saved chat history", help_text)
         self.assertIn("Saved chat history is retained", self.prompt("/clear"))
         self.assertEqual(self.model.requests, [])
+
+    def test_failed_attempts_survive_restart_without_being_resent(self):
+        class RejectFirstThree(replay.Model):
+            def do_POST(self):
+                if self.server.rejected < 3:
+                    self.server.rejected += 1
+                    self.rfile.read(int(self.headers["Content-Length"]))
+                    self.send_error(403, "private provider detail")
+                    return
+                super().do_POST()
+
+        self.model.RequestHandlerClass = RejectFirstThree
+        self.model.rejected = 0
+        for _ in range(3):
+            self.assertEqual(self.prompt("repeat")["data"]["http_status"], 403)
+        self.prompt("repeat")
+        self.peer.close()
+        self.peer = self.enterContext(Peer(self.binary, self.root, acl=self.acl))
+        events = []
+        response = self.peer.rpc("session/load", dict(cwd=str(self.peer.workspace), sessionId=self.sid,
+                                                      mcpServers=[]), notifications=events)
+        self.assertIn("result", response)
+        self.assertNotIn("private provider detail", str(events))
+        order = []
+        for event in events:
+            update = event.get("params", {}).get("update", {})
+            if update.get("sessionUpdate") == "user_message_chunk":
+                order.append(update["content"]["text"])
+            elif update.get("sessionUpdate") == "turn_failed":
+                order.append(update["httpStatus"])
+        self.assertEqual(order, ["repeat", 403] * 3 + ["repeat"])
+        self.assertEqual(len(self.model.requests), 1)
+        self.prompt("next")
+        self.assertEqual(len(self.model.requests), 2)
+        self.assertEqual([m["content"] for m in self.model.requests[-1]["messages"]
+                          if m["role"] == "user"], ["repeat", "next"])
