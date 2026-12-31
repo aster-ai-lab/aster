@@ -11,7 +11,6 @@ import hex;
 import text.unicode;
 import .config;
 import .value;
-import .store;
 import .effect_log;
 
 struct Stamp {
@@ -112,17 +111,35 @@ struct Range {
     cancel: sync::CancelToken,
 }
 
-fn fingerprint(root: const u8[:], name: const u8[:], item: Stamp&) -> bool {
+fn fingerprint(root: const u8[:], name: const u8[:], item: Stamp&, cancel: sync::CancelToken) -> bool {
+    // Only deferred changes have already been charged to the delta byte budget.
+    if !item.deferred && item.size > 33554432 { return false; }
     let file = config::join_path(root, name);
+    let info, exists = os::lstat(file);
+    if !exists || info.kind != 1 || info.size != item.size || item.size < 0 { return false; }
+    let fd = os_reader::open(file);
+    if fd == 0 { return false; }
+    defer os_reader::close(fd);
     var data: u8[>..] = [];
-    if item.size > 33554432 || !store::read_bounded(file, item.size, data) || data.len != item.size { return false; }
+    var hash = crypto::sha256_init();
+    var remaining = item.size;
+    loop {
+        if stopped(cancel) { return false; }
+        data.clear();
+        let n = os_reader::read(fd, data, min(65536, remaining + 1));
+        if n < 0 || n > remaining { return false; }
+        if n == 0 { break; }
+        crypto::sha256_update(hash, data);
+        remaining -= n;
+    }
+    if remaining != 0 { return false; }
     if item.versioned {
         let current, ok = os::lstat(file);
         var stamp: u64[6] = [0; 6];
         if !ok || current.kind != 1 || current.size != item.size ||
            !filelock::node_stamp(file, current.size, current.mtime, stamp) || stamp[..] != item.version[..] { return false; }
     }
-    item.content = crypto::sha256(data);
+    item.content = crypto::sha256_final(hash);
     return true;
 }
 
@@ -134,7 +151,7 @@ thread_fn hash_range(batch: Range) {
         if entry.kind == 1 {
             var item = entry;
             let name = batch.names[item.path_at..item.path_at + item.path_len];
-            result.push(if fingerprint(batch.root, name, item) { 1 } else { 0 });
+            result.push(if fingerprint(batch.root, name, item, batch.cancel) { 1 } else { 0 });
             result.append(item.content[..]);
         }
     }
@@ -146,7 +163,7 @@ fn fill(snapshot: Snapshot&, root: const u8[:], start: i64, end: i64) {
         if stopped(snapshot.cancel) { snapshot.partial = true; return; }
         var item = snapshot.items[i];
         if item.kind == 1 {
-            if !fingerprint(root, stamp_name(snapshot, item), item) { snapshot.partial = true; }
+            if !fingerprint(root, stamp_name(snapshot, item), item, snapshot.cancel) { snapshot.partial = true; }
             snapshot.items[i] = item;
         }
     }
@@ -294,19 +311,16 @@ fn delta(before: const Snapshot&, after: const Snapshot&, changed: bool&) -> u8[
         changed = true;
         let path = if left.kind == 0 { stamp_name(after, right) } else { stamp_name(before, left) };
         if right.deferred {
-            if right.size > remaining || right.size > 33554432 {
-                if reason.len == 0 {
-                    reason.append(if right.size > 33554432 { "workspace file bytes limit exceeded (33554432)" }
-                        else { "workspace changed content bytes limit exceeded (1073741824)" });
-                }
-                partial = true;
-                continue;
-            }
-            if stopped(after.cancel) || !fingerprint(after.root, path, right) {
+            if right.size > remaining {
+                if reason.len == 0 { reason.append("workspace changed content bytes limit exceeded (1073741824)"); }
                 partial = true;
                 continue;
             }
             remaining -= right.size;
+            if stopped(after.cancel) || !fingerprint(after.root, path, right, after.cancel) {
+                partial = true;
+                continue;
+            }
             right.deferred = false;
         }
         let previous = if left.deferred { str("null") } else { identity(left) };

@@ -1,4 +1,5 @@
 """Use a clean background exit and an unreadable directory to exercise ACP recovery."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -21,7 +22,10 @@ class BackgroundRecovery(unittest.TestCase):
     def test_persistent_gap(self):
         self.check_close(False)
 
-    def check_close(self, recover):
+    def test_changed_large_file(self):
+        self.check_close(True, large=True)
+
+    def check_close(self, recover, *, large=False):
         finished = threading.Event()
 
         class Events(list):
@@ -62,7 +66,14 @@ class BackgroundRecovery(unittest.TestCase):
                     work = peer.workspace
                     blocked.mkdir()
                     command = work / "observe.sh"
-                    command.write_text("#!/bin/sh\necho once >> marker\nchmod 000 blocked\n", encoding="utf-8")
+                    script = "#!/bin/sh\necho once >> marker\n"
+                    if large:
+                        with (work / "dataset").open("wb") as data:
+                            data.truncate(33 * 1024 * 1024)
+                        script += "echo changed >> dataset\n"
+                    else:
+                        script += "chmod 000 blocked\n"
+                    command.write_text(script, encoding="utf-8")
                     command.chmod(0o700)
                     sid = peer.rpc("session/new", dict(cwd=str(work), mcpServers=[]))["result"]["sessionId"]
                     events = Events()
@@ -71,11 +82,13 @@ class BackgroundRecovery(unittest.TestCase):
                 self.assertTrue(finished.is_set(), str(model.requests[-1]["messages"][-1])[:300])
                 self.assertEqual((work / "marker").read_text(encoding="utf-8"), "once\n")
                 updates = [p["params"]["update"] for p in events if "update" in p["params"]]
-                retry, = [u for u in updates if u.get("sessionUpdate") == "retry_state"]
-                self.assertEqual(retry["observation_attempts"], 3)
+                if not large:
+                    retry, = [u for u in updates if u.get("sessionUpdate") == "retry_state"]
+                    self.assertEqual(retry["observation_attempts"], 3)
                 terminal, = [u for u in updates if u.get("sessionUpdate") == "subagent_finished"]
                 self.assertEqual(terminal["exitCode"], 0)
-                self.assertEqual(terminal["observation_attempts"], 4)
+                if not large:
+                    self.assertEqual(terminal["observation_attempts"], 4)
                 self.assertEqual(terminal["observation_status"], "complete" if recover else "unresolved")
                 self.assertEqual(packet["result"]["stopReason"], "end_turn" if recover else "unresolved")
                 closed, = [p["params"] for p in events if p["params"].get("kind") == "run-closed"]
@@ -88,6 +101,11 @@ class BackgroundRecovery(unittest.TestCase):
                 exit_fact, = [r["payload"] for r in rows if r["type"] == "background.output" and r["payload"]["event"] == "exited"]
                 self.assertTrue(exit_fact["process_settled"] and exit_fact["execution_future_released"])
                 if recover:
+                    if large:
+                        entry, = [e for e in exit_fact["effects"]["changes"] if e["path"] == "dataset"]
+                        with (work / "dataset").open("rb") as data:
+                            digest = hashlib.file_digest(data, "sha256").hexdigest()
+                        self.assertEqual(entry["after"]["content_digest"], "sha256:" + digest)
                     self.assertIn("marker", str(exit_fact["effects"]["changes"]))
                     self.assertIn("verification.bound", [r["type"] for r in rows])
                     self.assertIn("grep -x once marker", str(model.requests[-1]["messages"]))
