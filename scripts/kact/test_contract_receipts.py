@@ -7,6 +7,7 @@ import tempfile
 import unittest
 
 from contract_receipts import audit, ledger_digest
+from replay_matrix import GROUPS, closure
 
 
 class ContractReceipts(unittest.TestCase):
@@ -16,6 +17,16 @@ class ContractReceipts(unittest.TestCase):
         self.d = Path(tmp.name)/"copy"
         source = Path(__file__).resolve().parents[2]/"docs/evidence/code/2026-12-26-k-enterprise-quality/replay/replay-sessions"
         shutil.copytree(source, self.d)
+        # Re-pin the temporary fixture's script closure to current scripts/kact
+        # so audit() is tested against live scripts without mutating historical evidence.
+        manifest = self.d / "manifest.json"
+        data = json.loads(manifest.read_bytes())
+        data["scripts"] = closure(GROUPS[data["group"]])
+        manifest.write_text(json.dumps(data))
+        receipt = self.d / "report.json"
+        report = json.loads(receipt.read_bytes())
+        report["manifest"] = hashlib.sha256(manifest.read_bytes()).hexdigest()
+        receipt.write_text(json.dumps(report))
 
     def test_verified(self):
         self.assertEqual(audit(self.d)["suites"], 6)

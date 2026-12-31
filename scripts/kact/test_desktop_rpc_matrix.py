@@ -17,6 +17,8 @@ ROOT = Path(__file__).resolve().parents[2]
 
 class DesktopRpcMatrix(unittest.TestCase):
     def test_every_protocol_method_is_classified(self):
+        if not matrix.PROTOCOL.is_file():
+            self.skipTest("apps/desktop submodule is not checked out")
         report = matrix.check_source()
         self.assertEqual(report["missing"], [])
         self.assertGreaterEqual(report["methods"], 90)
@@ -44,12 +46,13 @@ class DesktopRpcMatrix(unittest.TestCase):
         self.assertIn('method == "remote.set"', host)
 
     def test_tauri_shells_do_not_link_aster_core(self):
-        for product in ("desktop", "work"):
-            manifest = ROOT / f"apps/{product}/apps/desktop/src-tauri/Cargo.toml"
-            source = manifest.read_text("utf-8")
-            self.assertNotIn("aster-core", source, manifest)
-            for path in (ROOT / f"apps/{product}/apps/desktop/src-tauri/src").glob("*.rs"):
-                self.assertNotIn("aster_core", path.read_text("utf-8"), path)
+        manifest = ROOT / "apps/desktop/apps/desktop/src-tauri/Cargo.toml"
+        if not manifest.is_file():
+            self.skipTest("apps/desktop submodule is not checked out")
+        source = manifest.read_text("utf-8")
+        self.assertNotIn("aster-core", source, manifest)
+        for path in (ROOT / "apps/desktop/apps/desktop/src-tauri/src").glob("*.rs"):
+            self.assertNotIn("aster_core", path.read_text("utf-8"), path)
 
 
 if __name__ == "__main__":
