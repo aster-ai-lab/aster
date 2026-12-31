@@ -544,7 +544,7 @@ fn drive_inner(run: const Run&, log: effects::Journal&, history: u8[>..]&, total
             shorter_reply = false;
         }
         if summarize_refusal {
-            admission::add_user(retry_context, "Tool use has stopped after repeated denials. In the user's language, explain which action was blocked, the reason from the tool results, what remains undone and how the user can proceed manually or grant access. Do not call tools or claim success.");
+            admission::add_user(retry_context, str("Tool use has stopped after repeated denials. In the user's language, explain which action was blocked, the reason from the tool results, what remains undone and how the user can proceed manually or grant access. Do not call tools or claim success.", language_reminder(run.reply_language)[..])[..]);
         } else if recovery {
             admission::add_user(retry_context, "[host tool recovery] The action was refused before execution. Use a different authorized route or report the blocker. Do not retry the same action.");
         } else if duplicate_recovery {
@@ -557,9 +557,9 @@ fn drive_inner(run: const Run&, log: effects::Journal&, history: u8[>..]&, total
                 " Continue the original task with a different authorized step, or answer from verified progress. No permission change is needed for this skip."));
         }
         if finalize && !summarize_refusal {
-            admission::add_user(retry_context, "Give the best supported answer now, including remaining uncertainty. Do not call tools.");
+            admission::add_user(retry_context, str("Give the best supported answer now, including remaining uncertainty. Do not call tools.", language_reminder(run.reply_language)[..])[..]);
         } else if !finalize && stage == policy::SYNTHESIZE {
-            admission::add_user(retry_context, "Synthesize the findings now. Include evidence and remaining gaps. Only use another tool to resolve a specific unanswered question. Do not repeat completed exploration.");
+            admission::add_user(retry_context, str("Synthesize the findings now. Include evidence and remaining gaps. Only use another tool to resolve a specific unanswered question. Do not repeat completed exploration.", language_reminder(run.reply_language)[..])[..]);
         }
         var scoped_context: u8[>..] = [];
         var psha: u8[>..] = [];

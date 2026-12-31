@@ -492,7 +492,7 @@ fn open_session(server: Server&, cat: const config::Catalog&, id: const u8[:], p
     } else { s.state.append(config::join_path(resolved, ".aster")); }
     let host = json::member(meta, "asterHost");
     let tag = trim(value::text(host, "outputLanguage"));
-    if tag == "zh-CN" || tag == "en-US" { s.language.append(tag); }
+    if agent::valid_output_language(tag) { s.language.append(tag); }
     let role = value::text(host, "role");
     if role.len > s.role.cap { invalid(id, "Host role is too long"); return; }
     s.role.append(role);

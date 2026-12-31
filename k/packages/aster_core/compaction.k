@@ -71,7 +71,8 @@ fn compact(run: const agent::Run&, log: effects::Journal&, history: u8[>..]&, to
     while at < known.len && (known[at] & 192) == 128 { at++; }
     let request = str("{\"role\":\"user\",\"content\":", value::quoted(known[at..])[..], "}");
     var reply = model::Completion { .. };
-    if !model::infer(run, request, reply, totals, false, run.cancel, detail, false, COMPACT) { return false; }
+    let prompt = if run.reply_language.len > 0 { str(COMPACT, agent::compaction_language(run.reply_language)[..]) } else { str(COMPACT) };
+    if !model::infer(run, request, reply, totals, false, run.cancel, detail, false, prompt[..]) { return false; }
     if reply.calls.len > 0 || reply.invalid_name || reply.refused || trim(reply.text[..]).len == 0 || reply.text.len > 524288 {
         detail.append("Invalid model summary");
         return false;
@@ -112,7 +113,8 @@ fn manual(run: const agent::Run&, log: effects::Journal&, history: u8[>..]&, tot
         let material = str("Requested summary focus\n", focus, "\nTranscript\n", prior[at..]);
         let request = str("{\"role\":\"user\",\"content\":", value::quoted(material)[..], "}");
         var reply = model::Completion { .. };
-        if !model::infer(run, request, reply, totals, false, run.cancel, detail, false, COMPACT) { return false; }
+        let prompt = if run.reply_language.len > 0 { str(COMPACT, agent::compaction_language(run.reply_language)[..]) } else { str(COMPACT) };
+    if !model::infer(run, request, reply, totals, false, run.cancel, detail, false, prompt[..]) { return false; }
         if reply.calls.len > 0 || reply.invalid_name || reply.refused || trim(reply.text[..]).len == 0 || reply.text.len > 524288 {
             detail.append("Invalid model summary");
             return false;

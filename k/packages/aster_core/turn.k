@@ -355,6 +355,23 @@ fn language(text: const u8[:]) -> const u8[:] {
     return "";
 }
 
+// Host-provided locale tags are a closed contract. User text inference may
+// return the same tags, but an arbitrary host string must never become model
+// instruction text.
+fn valid_output_language(tag: const u8[:]) -> bool {
+    return tag == "zh-CN" || tag == "en-US" || tag == "ja" || tag == "ko";
+}
+
+fn language_reminder(tag: const u8[:]) -> u8[>..] {
+    if tag.len == 0 { return str(""); }
+    return str(" Write the response in ", tag, ".");
+}
+
+fn compaction_language(tag: const u8[:]) -> u8[>..] {
+    if tag.len == 0 { return str(""); }
+    return str("\nWrite the summary in ", tag, " and preserve the user's preferred response language (", tag, ") while keeping code, identifiers, file paths, and commands verbatim.");
+}
+
 fn output_language(out: u8[>..]&, tag: const u8[:]) {
     if tag.len == 0 { return; }
     format(out, "\n\n## Output Language\n\nFollow the language of the latest user-authored request, including short greetings, ",
