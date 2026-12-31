@@ -72,6 +72,69 @@ class SessionCommands(unittest.TestCase):
         self.assertNotIn(png, first)
         self.assertIn(str(stored.relative_to(self.peer.workspace)), first)
 
+    def test_read_registered_image(self):
+        import hashlib
+        from test_k_fresh_review import ScriptedModel, tool_delta
+
+        png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+        packet = self.peer.rpc("session/prompt", dict(sessionId=self.sid,
+                               prompt=[dict(type="image", mimeType="image/png", data=png)]))
+        self.assertEqual(packet["result"]["stopReason"], "end_turn")
+        work = self.peer.workspace
+        stored, = work.glob(".aster/sessions/*/*/images/*.png")
+        original = stored.read_bytes()
+        self.model.RequestHandlerClass = ScriptedModel
+
+        def request(path, allow=False, name="read"):
+            start = len(self.model.requests)
+            args = dict(file_path=str(path.relative_to(work)))
+            if name == "write":
+                args["content"] = "denied"
+            def reply(req, i):
+                if i == start:
+                    return tool_delta([(f"call-{i}", name, args)]), "tool_calls"
+                return dict(content="done"), "stop"
+            self.model.next_response = reply
+            self.assertEqual(self.prompt("check attachment"), "done")
+            messages = self.model.requests[start + 1]["messages"]
+            result = [m["content"] for m in messages if m["role"] == "tool"][-1]
+            if allow:
+                self.assertIn("Read image", result)
+                self.assertEqual(messages[-1]["content"][-1]["image_url"]["url"], "data:image/png;base64," + png)
+            else:
+                self.assertNotIn("Read image", result)
+                self.assertNotIn("image_url", str(messages[-1]))
+                self.assertNotIn("private marker", result)
+
+        request(stored, True)
+        request(stored, name="write")
+        self.assertEqual(stored.read_bytes(), original)
+        request(stored.parent)
+        request(stored.parent.parent / "history.k.json")
+        changed = original[:-1] + bytes([original[-1] ^ 1])
+        unregistered = stored.with_name(hashlib.sha256(changed).hexdigest() + ".png")
+        unregistered.write_bytes(changed)
+        request(unregistered)
+        stored.write_bytes(changed)
+        request(stored)
+        stored.write_bytes(original + b"private marker")
+        request(stored)
+        stored.write_bytes(original)
+        if os.name == "posix":
+            other = work / "other.png"
+            stored.rename(other)
+            stored.symlink_to(other)
+            request(stored)
+            stored.unlink()
+            other.rename(stored)
+        self.peer.close()
+        self.peer = self.enterContext(Peer(self.binary, self.root, acl=self.acl))
+        loaded = self.peer.rpc("session/load", dict(cwd=str(work), sessionId=self.sid, mcpServers=[]))
+        self.assertIn("result", loaded)
+        request(stored, True)
+        self.sid = self.peer.rpc("session/new", dict(cwd=str(work), mcpServers=[]))["result"]["sessionId"]
+        request(stored)
+
     def test_failed_attempts_survive_restart_without_being_resent(self):
         class RejectFirstThree(replay.Model):
             def do_POST(self):

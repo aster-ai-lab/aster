@@ -79,11 +79,82 @@ fn stage(directory: const u8[:], user: const u8[:], batch: Batch&) -> bool {
 fn tool(directory: const u8[:], data: const u8[:], batch: Batch&) -> bool {
     let mime = kind(data);
     if !persist(directory, mime, data, batch) { return false; }
+    return encode_pixels(mime, data, batch);
+}
+
+fn encode_pixels(mime: const u8[:], data: const u8[:], batch: Batch&) -> bool {
     if batch.pixels.len > 0 { batch.pixels.push(','); }
     format(batch.pixels, "{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:", mime, ";base64,");
     base64::encode(batch.pixels, data);
     batch.pixels.append("\"}}");
     return true;
+}
+
+struct Reference {
+    name: u8[..69] = "",
+    size: i64,
+}
+
+fn register(refs: Reference[>..]&, body: json::Node?) {
+    let list = json::member(body, "images");
+    guard list else { return; }
+    if !value::is_array(list) { return; }
+    json::each(list) { item => register_one(refs, item); }
+}
+
+fn register_one(refs: Reference[>..]&, item: json::Node?) {
+    let hash = value::text(item, "sha256");
+    let mime = value::text(item, "media_type");
+    let size = value::number(item, "byte_len");
+    if hash.len != 64 || size <= 0 || size > MAX_IMAGE { return; }
+    if mime != "image/png" && mime != "image/jpeg" && mime != "image/gif" && mime != "image/webp" { return; }
+    var valid = true;
+    for c in hash { if !(c >= '0' && c <= '9') && !(c >= 'a' && c <= 'f') { valid = false; break; } }
+    if !valid { return; }
+    var ref = Reference { size: size, .. };
+    ref.name.append(hash);
+    ref.name.append(extension(mime));
+    if value::text(item, "path") == str("images/", ref.name[..])[..] { refs.push(ref); }
+}
+
+fn registered(refs: const Reference[:], workspace: const u8[:], directory: const u8[:], requested: const u8[:], file: u8[>..]&) -> i64 {
+    if refs.len == 0 || requested.len > 4096 { return 0; }
+    let root = config::join_path(directory, "images");
+    var relative: u8[>..] = [];
+    if !path::relative(workspace, root, relative) || relative[..] == ".." ||
+        starts_with(relative[..], "../") || starts_with(relative[..], "..\\") || path::is_abs(relative) { return 0; }
+    for item in refs {
+        if !ends_with(requested, item.name[..]) { continue; }
+        let full = config::join_path(root, item.name);
+        if requested != full[..] && requested != config::join_path(relative, item.name)[..] { continue; }
+        file.append(full[..]);
+        return item.size;
+    }
+    return 0;
+}
+
+fn read_registered(file: const u8[:], size: i64, batch: Batch&, out: u8[>..]&, details: u8[>..]&) -> bool {
+    var actual: u8[>..] = [];
+    var bytes: u8[>..] = [];
+    if !realpath(file, actual) || actual[..] != file || !store::read_bounded(file, size, bytes) || bytes.len != size {
+        out.append("Session image unavailable");
+        return false;
+    }
+    let mime = kind(bytes);
+    var hash: u8[>..] = [];
+    crypto::sha256_hex(bytes, hash);
+    let name = str(hash[..], extension(mime));
+    if mime.len == 0 || !ends_with(file, name) {
+        out.append("Session image identity mismatch");
+        return false;
+    }
+    // Return only the bytes that were checked. A read never recreates a removed attachment.
+    format(batch.references, "{\"media_type\":\"", mime, "\",\"path\":\"images/", name[..], "\",\"sha256\":\"", hash[..],
+        "\",\"byte_len\":", size, "}");
+    batch.total += size;
+    format(details, "{\"media_type\":\"", mime, "\",\"bytes\":", size, "}");
+    format(out, "Read image ", name[..], " (", mime, ", ", size, " bytes).");
+    return encode_pixels(mime, bytes, batch);
 }
 
 fn after_tools(history: u8[>..]&, pixels: const u8[:]) {

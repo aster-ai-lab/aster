@@ -355,6 +355,17 @@ fn execute_one(run: const Run&, call: const model::Call&, raw: const u8[:], tota
         result.append("tool_effect_unresolved: reconcile the previous invocation before changing state.");
         return false;
     }
+    if call.name[..] == "read" && log.subject[..] == run.session[..] && log.directory[..] == run.directory[..] &&
+       !json::member(args, "files") {
+        var file: u8[>..] = [];
+        let size = images::registered(log.pasted, run.workspace, run.directory, value::text(args, "file_path"), file);
+        if size > 0 {
+            if tools::read_blocked(run, file) { refused = 1; result.append("Tool denied by the active policy"); return false; }
+            if !tools::authorize(run, call, raw, args, result, timeout_meta, declined, totals.grants) { return false; }
+            executing(run, call);
+            return images::read_registered(file, size, photos, result, details);
+        }
+    }
     var shell_review = false;
     if !boundary::inspect(run, call.name, args, run.host.strict && (log.previous.len > 0 || log.changed), result, shell_review) {
         refused = 1;

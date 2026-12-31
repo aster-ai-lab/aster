@@ -11,6 +11,7 @@ import .value;
 import .config;
 import .store;
 import .scope_tree;
+import .images;
 
 const INVALID = "fact_log_integrity_invalid";
 const BUSY = "session_busy";
@@ -79,6 +80,7 @@ root struct Journal {
     file: u8[>..] = [],
     directory: u8[>..] = [],
     subject: u8[..128] = "",
+    pasted: images::Reference[>..] = [],
     run_id: u8[..256] = "",
     owner: u64 = 0,
     writer: u64 = 0,
@@ -208,6 +210,13 @@ fn fold(log: Journal&, kind: const u8[:], key: const u8[:], cause: const u8[:], 
     crypto::sha256_update(log.state, payload);
     crypto::sha256_update(log.state, "\xff");
     if kind == "user.message" {
+        if parsed { images::register(log.pasted, parsed); }
+        else if find(payload, "\"images\"") >= 0 {
+            var nodes: json::Node[>..] = [];
+            var decoded: u8[>..] = [];
+            let body, issue = json::parse(payload, nodes, decoded);
+            if issue.len == 0 { images::register(log.pasted, body); }
+        }
         log.turn++;
         log.cycle = 0;
         if !starts_with(key, "run-steer-v1:") { log.tool_runs = 0; }
