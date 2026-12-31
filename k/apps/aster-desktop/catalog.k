@@ -2,6 +2,7 @@
 namespace desktopcatalog;
 
 import std;
+import .harnesses;
 import os;
 import json;
 import path;
@@ -14,23 +15,27 @@ import aster_core.store;
 import aster_core.store_files;
 import aster_core.value;
 
-fn skills(cwd: const u8[:], out: u8[>..]&) {
+fn skills(cwd: const u8[:], state: const u8[:], out: u8[>..]&) {
     out.clear();
     out.append("{\"targets\":[");
     var first = true;
     var home: u8[>..] = [];
     home.append(config::home());
-    append_skills(home, out, first);
-    if cwd.len > 0 { append_skills(cwd, out, first); }
+    append_skills(home, state, out, first);
+    if cwd.len > 0 { append_skills(cwd, state, out, first); }
     out.append("]}");
 }
 
-fn append_skills(base: const u8[:], out: u8[>..]&, first: bool&) {
+fn append_skills(base: const u8[:], state: const u8[:], out: u8[>..]&, first: bool&) {
     if base.len == 0 { return; }
     append_skill_dir(config::join_path(base, "skills"), out, first);
     append_skill_dir(config::join_path(config::join_path(base, ".agents"), "skills"), out, first);
-    append_skill_dir(config::join_path(config::join_path(base, ".claude"), "skills"), out, first);
-    append_skill_dir(config::join_path(config::join_path(base, ".codex"), "skills"), out, first);
+    if desktopharness::settings(state, "claude").access.skills {
+        append_skill_dir(config::join_path(config::join_path(base, ".claude"), "skills"), out, first);
+    }
+    if desktopharness::settings(state, "codex").access.skills {
+        append_skill_dir(config::join_path(config::join_path(base, ".codex"), "skills"), out, first);
+    }
     append_skill_dir(config::join_path(config::join_path(base, ".kstudio"), "skills"), out, first);
     append_skill_dir(config::join_path(config::join_path(base, ".aster"), "skills"), out, first);
 }

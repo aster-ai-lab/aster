@@ -13,6 +13,7 @@ import aster_core.config;
 import aster_core.config_paths;
 import aster_core.process;
 import aster_core.stdio_rpc;
+import aster_core.store;
 import aster_core.store_files;
 import aster_core.value;
 import .events;
@@ -82,6 +83,25 @@ fn find_acp_binary(out: u8[>..]&) -> bool {
     return false;
 }
 
+fn strict_isolation(state: const u8[:]) -> bool {
+    if config::env_flag("ASTER_STRICT_ISOLATION") { return true; }
+    var raw: u8[>..] = [];
+    if state.len == 0 || !store::read_bounded(config::join_path(state, "desktop-settings.jsonl"), 1048576, raw) { return false; }
+    var enabled = false;
+    for line in split(raw, '\n') {
+        if line.len == 0 { continue; }
+        var nodes: json::Node[>..] = [];
+        var decoded: u8[>..] = [];
+        let request, issue = json::parse(line, nodes, decoded);
+        if issue.len != 0 { continue; }
+        let patch = json::member(json::member(request, "params"), "patch");
+        if !patch || !json::member(patch, "strictIsolation") { continue; }
+        let value, valid = json::as_bool(json::member(patch, "strictIsolation"));
+        if valid { enabled = value; }
+    }
+    return enabled;
+}
+
 fn storage_config(state: const u8[:], quick: u8[>..]&) {
     var raw: u8[>..] = [];
     if !store::read_bounded(config::join_path(state, "desktop-storage.json"), 65536, raw) { return; }
@@ -100,9 +120,18 @@ fn quick_chat_root(state: const u8[:], out: u8[>..]&) {
     if quick.len > 0 { out.append(quick[..]); } else { out.append(state); }
 }
 
-fn build_acp_env(state: const u8[:], env_out: u8[>..]&, storage: const u8[:] = "") {
+fn build_acp_env(state: const u8[:], env_out: u8[>..]&, search: const u8[:] = "", storage: const u8[:] = "", private_client: const u8[:] = "") {
     env_out.clear();
-    let isolated = config::env_flag("ASTER_STRICT_ISOLATION");
+    if private_client.len > 0 {
+        let root = config::join_path(state, str("isolated-", private_client)[..]);
+        if !store::private_dir(root) { return; }
+        var dirs: u8[>..] = [];
+        if search.len > 0 { dirs.append(search); } else { desktopharness::augmented_path(dirs); }
+        format(env_out, "HOME=", root[..], "\0USERPROFILE=", root[..], "\0PATH=", dirs[..], "\0");
+        if private_client == "codex" { format(env_out, "CODEX_HOME=", root[..], "\0"); }
+        return;
+    }
+    let isolated = strict_isolation(state);
     let home = if storage.len > 0 { storage } else { state };
     if home.len > 0 && !contains(home, 0) {
         format(env_out, "ASTER_HOME=", home, "\0");
@@ -119,6 +148,30 @@ fn build_acp_env(state: const u8[:], env_out: u8[>..]&, storage: const u8[:] = "
             }
         }
     }
+    var selections: desktopharness::Preference[>..] = [];
+    desktopharness::read_preferences(state, selections);
+    let pref = desktopharness::preference(selections, "aster");
+    let codex = desktopharness::preference(selections, "codex").access;
+    let cursor = desktopharness::preference(selections, "cursor").access;
+    let grok = desktopharness::preference(selections, "grok").access;
+    let quark = desktopharness::preference(selections, "quark").access;
+    let no_codex = codex.managed && !codex.credentials;
+    let no_cursor = cursor.managed && !cursor.credentials;
+    let no_grok = grok.managed && !grok.credentials;
+    let no_quark = quark.managed && !quark.credentials;
+    if no_codex { env_out.append("ASTER_DISABLE_CODEX_ACCOUNT=1\0"); }
+    if no_cursor { env_out.append("ASTER_DISABLE_CURSOR_ACCOUNT=1\0"); }
+    if no_grok { env_out.append("ASTER_DISABLE_GROK_ACCOUNT=1\0"); }
+    if no_quark { env_out.append("ASTER_DISABLE_QUARK_ACCOUNT=1\0"); }
+    if storage.len > 0 && !isolated && !pref.deny {
+        if !no_codex && pref.version.len > 0 { format(env_out, "ASTER_CODEX_MODEL_VERSION=", pref.version[..], "\0"); }
+        for key in ["ASTER_CURSOR_HOME", "ASTER_CURSOR_TOKEN_FILE", "ASTER_CURSOR_MODELS_FILE",
+                    "ASTER_CURSOR_CLIENT_VERSION", "CURSOR_API_ENDPOINT", "ASTER_GROK_HOME"] {
+            if (key == "ASTER_GROK_HOME" && no_grok) || (key != "ASTER_GROK_HOME" && no_cursor) { continue; }
+            var val: u8[>..] = [];
+            if env(key, val) && !contains(val, 0) { format(env_out, key, "=", val[..], "\0"); }
+        }
+    }
     for key in [
         "TOWORK_HOME", "TOWORK_ACL", "ASTER_STATE_HOME",
         "ASTER_DEFAULT_MODEL", "ASTER_MODEL", "ASTER_BASE_URL",
@@ -130,11 +183,15 @@ fn build_acp_env(state: const u8[:], env_out: u8[>..]&, storage: const u8[:] = "
         "GROQ_API_KEY", "TOGETHER_API_KEY", "AZURE_OPENAI_API_KEY",
         "ASTER_DISABLE_GROK_ACCOUNT", "ASTER_DISABLE_CURSOR_ACCOUNT",
         "ASTER_DISABLE_CODEX_ACCOUNT", "ASTER_DISABLE_QUARK_ACCOUNT",
-        "HOME", "USERPROFILE", "TMPDIR", "LANG", "TERM",
+        "ASTERX_HOME", "CODEX_HOME", "ASTER_CODEX_MODEL_VERSION", "HOME", "USERPROFILE", "TMPDIR", "LANG", "TERM",
         "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS",
         "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy"
     ] {
         if isolated && config::strict_isolation_env_key(key) { continue; }
+        if no_codex && (key == "ASTER_DISABLE_CODEX_ACCOUNT" || key == "CODEX_HOME" || key == "ASTERX_HOME" || key == "ASTER_CODEX_MODEL_VERSION") { continue; }
+        if (no_cursor && key == "ASTER_DISABLE_CURSOR_ACCOUNT") || (no_grok && key == "ASTER_DISABLE_GROK_ACCOUNT") ||
+           (no_quark && key == "ASTER_DISABLE_QUARK_ACCOUNT") { continue; }
+        if key == "ASTER_CODEX_MODEL_VERSION" && (pref.version.len > 0 || storage.len == 0 || isolated || pref.deny) { continue; }
         var val: u8[>..] = [];
         if env(key, val) && !contains(val[..], 0) {
             format(env_out, key, "=", val[..], "\0");
@@ -147,7 +204,8 @@ fn build_acp_env(state: const u8[:], env_out: u8[>..]&, storage: const u8[:] = "
         format(env_out, "ASTER_STRICT_ISOLATION=1\0");
     }
     var path_value: u8[>..] = [];
-    desktopharness::augmented_path(path_value);
+    if search.len > 0 { path_value.append(search); }
+    else { desktopharness::augmented_path(path_value); }
     if path_value.len > 0 { format(env_out, "PATH=", path_value[..], "\0"); }
 }
 
@@ -524,10 +582,11 @@ fn spawn_acp_peer(cwd: const u8[:], state: const u8[:], product: const u8[:], mo
     var argv = str(binary[..], "\0--cwd\0", cwd, "\0");
     if auto_approve { argv.append("--always-approve\0"); }
     else { argv.append("--no-always-approve\0"); }
-    if config::env_flag("ASTER_STRICT_ISOLATION") { argv.append("--strict-isolation\0"); }
-    var selected = str(model);
-    if model.len == 0 && !desktopharness::startup_model(state, selected) { return false; }
-    if selected.len > 0 { format(argv, "--model\0", selected[..], "\0"); }
+    let pref = desktopharness::settings(state, "aster");
+    if strict_isolation(state) { argv.append("--strict-isolation\0"); }
+    else { argv.append(pref.args); }
+    let selected = if model.len > 0 { model } else { pref.model[..] };
+    if selected.len > 0 { format(argv, "--model\0", selected, "\0"); }
     var towork_acl: u8[>..] = [];
     if product == "ToWork" && env("TOWORK_ACL", towork_acl) && stat_kind(towork_acl, true) == 1 {
         argv.append("--config\0");
@@ -537,31 +596,114 @@ fn spawn_acp_peer(cwd: const u8[:], state: const u8[:], product: const u8[:], mo
     var env_block: u8[>..] = [];
     var storage: u8[>..] = [];
     quick_chat_root(state, storage);
-    build_acp_env(state, env_block, storage);
+    build_acp_env(state, env_block, "", storage);
+    var policies: desktopharness::Preference[>..] = [];
+    if !desktopharness::read_preferences(state, policies) { return false; }
+    let allow_imports = !strict_isolation(state) && !desktopharness::preference(policies, "aster").deny;
+    for client in policies {
+        if !client.access.managed { continue; }
+        if client.id == "codex" && !client.access.skills { env_block.append("ASTER_DISABLE_CODEX_SKILLS=1\0"); }
+        if client.id == "claude" && !client.access.skills { env_block.append("ASTER_DISABLE_CLAUDE_SKILLS=1\0"); }
+        if allow_imports && client.access.credentials { format(argv, "--import-accounts\0", client.id[..], "\0"); }
+    }
     if !desktopconnections::prepare(state, argv, env_block) { return false; }
     argv.push(0);
-    return rpc::open(peer, argv[..], cwd, token, 3600000, false, env_block[..]);
+    return env_block.len > 0 && rpc::open(peer, argv[..], cwd, token, 3600000, false, env_block[..]);
 }
 
 fn spawn_named_acp_peer(agent_id: const u8[:], cwd: const u8[:], state: const u8[:], product: const u8[:], model: const u8[:],
                         auto_approve: bool, peer: rpc::Peer&, token: sync::CancelToken) -> bool {
     if agent_id == "aster" { return spawn_acp_peer(cwd, state, product, model, auto_approve, peer, token); }
     var binary: u8[>..] = [];
-    if !desktopharness::resolve_binary(agent_id, binary) || !desktopharness::is_acp(agent_id) { return false; }
+    let pref = desktopharness::settings(state, agent_id);
+    if !pref.enabled || !desktopharness::resolve_path(agent_id, binary, pref, state) || !desktopharness::is_acp(agent_id) { return false; }
     var argv: u8[>..] = [];
     if !desktopharness::append_argv(agent_id, binary[..], cwd, argv) { return false; }
     var env_block: u8[>..] = [];
-    build_acp_env(state, env_block);
-    return rpc::open(peer, argv[..], cwd, token, 3600000, false, env_block[..]);
+    desktopharness::apply_arguments(pref, argv);
+    build_acp_env(state, env_block, pref.search, "", if pref.access.managed { agent_id } else { "" });
+    return env_block.len > 0 && rpc::open(peer, argv[..], cwd, token, 3600000, false, env_block[..]);
 }
 
-fn initialize_peer(slot: i64, peer: rpc::Peer&, product: const u8[:]) -> bool {
+fn missing_node(binary: const u8[:], environment: const u8[:]) -> bool {
+    if desktopharness::windows() { return false; }
+    let fd = os_reader::open(binary);
+    if fd == 0 { return false; }
+    defer os_reader::close(fd);
+    var prefix: u8[>..] = [];
+    if os_reader::read(fd, prefix, 64) <= 0 || !starts_with(prefix, "#!/usr/bin/env node\n") { return false; }
+    var node: u8[>..] = [];
+    return !process::resolve_executable("node", node, environment);
+}
+
+fn open_codebuddy(cwd: const u8[:], state: const u8[:], product: const u8[:], peer: rpc::Peer&,
+                  token: sync::CancelToken, probe: desktopharness::CodeBuddyProbe&) -> bool {
+    let pref = desktopharness::settings(state, "codebuddy");
+    if !pref.enabled { return false; }
+    var candidates: u8[>..] = [];
+    let automatic = desktopharness::codebuddy_candidates(pref, state, candidates);
+    if candidates.len == 0 { return false; }
+    var environment: u8[>..] = [];
+    build_acp_env(state, environment, pref.search, "", if pref.access.managed { "codebuddy" } else { "" });
+    if environment.len == 0 { return false; }
+    let init = initialize_request(product);
+    let deadline = clock_ns() + 12000000000;
+    var started = false;
+    var needs_node = false;
+    for binary in split(candidates[..], 0) {
+        let remaining = (deadline - clock_ns()) / 1000000;
+        if remaining <= 0 || sync::cancel_token_is_canceled(token) { break; }
+        if binary.len == 0 { continue; }
+        if missing_node(binary, environment) { needs_node = true; continue; }
+        var argv: u8[>..] = [];
+        if !desktopharness::append_argv("codebuddy", binary, cwd, argv) { continue; }
+        desktopharness::apply_arguments(pref, argv);
+        if !rpc::open(peer, argv, cwd, token, min(remaining, 5000), false, environment) { continue; }
+        started = true;
+        var response: u8[>..] = [];
+        if rpc::send(peer, init) && rpc::reply(peer, 1, response) {
+            var nodes: json::Node[>..] = [];
+            var buf: u8[>..] = [];
+            let result, err = json::parse(response, nodes, buf);
+            if err.len == 0 && value::number(result, "protocolVersion") == 1 && rpc::reset_deadline(peer, 3600000) {
+                probe.binary.append(binary);
+                let version = value::text(json::member(result, "agentInfo"), "version");
+                if version.len <= 128 && config::clean(version) { probe.version.append(version); }
+                if automatic && state.len > 0 {
+                    store::write_private_fast(config::join_path(state, "codebuddy.path"), binary);
+                }
+                return true;
+            }
+        }
+        rpc::close(peer);
+        peer.incoming.clear(); peer.pos = 0; peer.total = 0;
+    }
+    probe.issue.append(if started { "CodeBuddy ACP initialize failed. Check Node.js and choose a standalone CLI supporting --acp." }
+                 else if needs_node { "Node.js not found in the CodeBuddy PATH. Add the Node.js bin directory in agent settings." }
+                 else { "CodeBuddy launch failed. Check executable permissions and the dependency PATH." });
+    return false;
+}
+
+fn refresh_agents(state: const u8[:], product: const u8[:], out: u8[>..]&) {
+    var peer = rpc::Peer { .. };
+    let token = sync::cancel_token_new();
+    defer sync::cancel_token_release(token);
+    var probe = desktopharness::CodeBuddyProbe { .. };
+    if open_codebuddy(state, state, product, peer, token, probe) { rpc::close(peer); }
+    desktopharness::agents_json(product, out, state, probe);
+}
+
+fn initialize_request(product: const u8[:]) -> u8[>..] {
     let client_name = if product == "ToWork" { "towork" } else { "aster" };
     let computer_meta = if desktopcomputer::bridge_ready() {
         ",\"_meta\":{\"aster/computerUsePerTurn\":true,\"aster/computerUseLocalApproval\":true}"
     } else { "" };
-    let init = str("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":1,\"clientCapabilities\":{},\"clientInfo\":{\"name\":",
+    return str("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":1,\"clientCapabilities\":{},\"clientInfo\":{\"name\":",
         value::quoted(client_name)[..], ",\"version\":\"9.5.2\"}", computer_meta, "}}");
+}
+
+fn initialize_peer(slot: i64, peer: rpc::Peer&, product: const u8[:]) -> bool {
+    let init = initialize_request(product);
     var resp: u8[>..] = [];
     if slot >= 0 {
         return send_acp(slot, peer, init[..]) && wait_reply_id(slot, peer, 1, resp);
@@ -788,21 +930,25 @@ thread_fn session_worker(launch: Launch) {
     let token = sync::cancel_token_new();
     defer sync::cancel_token_release(token);
     let auto_approve = launch.mode[..] != "ask" && launch.mode[..] != "default";
-    if !spawn_named_acp_peer(launch.agent_id[..], launch.cwd[..], launch.state[..], launch.product[..], launch.model[..], auto_approve, peer, token) {
+    var probe = desktopharness::CodeBuddyProbe { .. };
+    let buddy = launch.agent_id[..] == "codebuddy";
+    let opened = if buddy { open_codebuddy(launch.cwd, launch.state, launch.product, peer, token, probe) }
+        else { spawn_named_acp_peer(launch.agent_id[..], launch.cwd[..], launch.state[..], launch.product[..], launch.model[..], auto_approve, peer, token) };
+    if !opened {
         if launch.ready_ch.id != 0 { channel::try_send(launch.ready_ch, "ERR:spawn"); }
         desktopev::post(desktopev::HostEvent {
             kind: desktopev::ACP_ERROR,
             slot: launch.slot,
-            data: str("Failed to spawn ", launch.agent_id[..], " ACP harness"),
+            data: if probe.issue.len > 0 { probe.issue[..] } else { str("Failed to spawn ", launch.agent_id[..], " ACP harness")[..] },
             ..
         });
         desktopev::post(desktopev::HostEvent { kind: desktopev::ACP_EXITED, slot: launch.slot, .. });
         return;
     }
     defer rpc::close(peer);
-    if !initialize_peer(launch.slot, peer, launch.product[..]) {
+    if !buddy && !initialize_peer(launch.slot, peer, launch.product[..]) {
         if launch.ready_ch.id != 0 { channel::try_send(launch.ready_ch, "ERR:init"); }
-        desktopev::post(desktopev::HostEvent { kind: desktopev::ACP_ERROR, slot: launch.slot, data: "K ACP initialize failed", .. });
+        desktopev::post(desktopev::HostEvent { kind: desktopev::ACP_ERROR, slot: launch.slot, data: str(launch.agent_id[..], " ACP initialize failed"), .. });
         desktopev::post(desktopev::HostEvent { kind: desktopev::ACP_EXITED, slot: launch.slot, .. });
         return;
     }

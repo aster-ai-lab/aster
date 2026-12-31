@@ -51,7 +51,8 @@ fn environment(overrides: const u8[:] = "") -> u8[>..] {
     }
     if isolated {
         var root: u8[>..] = [];
-        if env("ASTER_HOME", root) && root.len > 0 && !contains(root[..], 0) {
+        if !override_value(overrides, "ASTER_HOME", root) { env("ASTER_HOME", root); }
+        if root.len > 0 && !contains(root[..], 0) {
             format(out, "HOME=", root[..], "\0USERPROFILE=", root[..], "\0");
         }
         format(out, "ASTER_STRICT_ISOLATION=1\0");
@@ -155,6 +156,18 @@ fn has_override(overrides: const u8[:], key: const u8[:]) -> bool {
     for entry in split(overrides, 0) {
         let name, _, found = split_once(entry, '=');
         if found && name == key { return true; }
+    }
+    return false;
+}
+
+fn override_value(overrides: const u8[:], key: const u8[:], out: u8[>..]&) -> bool {
+    out.clear();
+    for entry in split(overrides, 0) {
+        let name, value, found = split_once(entry, '=');
+        if found && name == key {
+            out.append(value);
+            return out.len > 0;
+        }
     }
     return false;
 }

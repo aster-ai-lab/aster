@@ -167,6 +167,8 @@ fn defaults(r: Registry&, run: const agent::Run&, base: const u8[:], home: bool)
     if base.len == 0 || !realpath(base, canonical) { return; }
     for rel in ["skills", ".agents/skills", ".claude/skills", ".codex/skills", ".kstudio/skills", ".aster/skills"] {
         if !home && rel == ".kstudio/skills" { continue; }
+        if rel == ".codex/skills" && config::env_flag("ASTER_DISABLE_CODEX_SKILLS") { continue; }
+        if rel == ".claude/skills" && config::env_flag("ASTER_DISABLE_CLAUDE_SKILLS") { continue; }
         visit(r, run, config::join_path(canonical, rel), canonical);
     }
 }

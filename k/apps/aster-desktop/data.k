@@ -248,24 +248,31 @@ fn append_listed_store(scan_state: const u8[:], cwd: const u8[:], state: const u
     }
 }
 
-fn list_threads_into(cwd: const u8[:], state: const u8[:], seen_ids: u8[>..]&, first: bool&, out: u8[>..]&) {
-    append_listed_store(state, cwd, state, seen_ids, first, out);
-    var quick_root: u8[>..] = [];
-    desktopacp::quick_chat_root(state, quick_root);
-    if quick_root[..] != state {
-        append_listed_store(quick_root[..], cwd, state, seen_ids, first, out);
-    }
-    let ws_state = config::join_path(cwd, ".aster");
-    if ws_state[..] != state {
-        append_listed_store(ws_state, cwd, state, seen_ids, first, out);
-    }
-    let projects = saved_workspaces(state, cwd);
-    for project in split(projects[..], 0) {
-        if project.len > 0 {
-            append_listed_store(config::join_path(project, ".aster"), project, state, seen_ids, first, out);
+fn list_threads_into(cwd: const u8[:], state: const u8[:], seen_ids: u8[>..]&, first: bool&, out: u8[>..]&,
+                     include_aster: bool = true, include_claude: bool = true, include_codex: bool = true) {
+    if include_aster {
+        append_listed_store(state, cwd, state, seen_ids, first, out);
+        var quick_root: u8[>..] = [];
+        desktopacp::quick_chat_root(state, quick_root);
+        if quick_root[..] != state {
+            append_listed_store(quick_root[..], cwd, state, seen_ids, first, out);
+        }
+        let ws_state = config::join_path(cwd, ".aster");
+        if ws_state[..] != state {
+            append_listed_store(ws_state, cwd, state, seen_ids, first, out);
+        }
+        let projects = saved_workspaces(state, cwd);
+        for project in split(projects[..], 0) {
+            if project.len > 0 {
+                append_listed_store(config::join_path(project, ".aster"), project, state, seen_ids, first, out);
+            }
         }
     }
-    desktophistory::list_into(seen_ids, first, out, cwd);
+    if include_claude || include_codex {
+        desktophistory::list_into(seen_ids, first, out, cwd,
+            include_claude && desktopharness::settings(state, "claude").access.history,
+            include_codex && desktopharness::settings(state, "codex").access.history);
+    }
 }
 
 fn list_threads(cwd: const u8[:], state: const u8[:], out: u8[>..]&) -> bool {
@@ -604,7 +611,10 @@ struct CatalogIssue {
 
 fn agent_options(cwd: const u8[:], state: const u8[:], product: const u8[:], out: u8[>..]&, active_mode: const u8[:] = "yolo") -> CatalogIssue {
     var cat = config::Catalog { desktop: true, .. };
-    if config::env_flag("ASTER_STRICT_ISOLATION") { config::enable_strict_isolation(cat); }
+    let pref = desktopharness::settings(state, "aster");
+    cat.imports = pref.imports;
+    cat.deny_imports = pref.deny;
+    if desktopacp::strict_isolation(state) { config::enable_strict_isolation(cat); }
     var overlays: u8[][>..] = [];
     var cfg_file: u8[>..] = [];
     if !env("ASTER_CONFIG", cfg_file) && product == "ToWork" {
@@ -618,12 +628,21 @@ fn agent_options(cwd: const u8[:], state: const u8[:], product: const u8[:], out
         out.append("{\"options\":[],\"commands\":[],\"needsSession\":false}");
         return CatalogIssue { message: copy(cat.error), .. };
     }
-    accounts::load(cat);
-    var selected: u8[>..] = [];
-    if !desktopharness::startup_model(state, selected) {
-        out.append("{\"options\":[],\"commands\":[],\"needsSession\":false}");
-        return CatalogIssue { message: str("Cannot read Desktop startup model"), .. };
+    var home: u8[>..] = [];
+    desktopacp::quick_chat_root(state, home);
+    if !cat.deny_imports {
+        var prefs: desktopharness::Preference[>..] = [];
+        desktopharness::read_preferences(state, prefs);
+        for client in prefs {
+            if !client.access.managed { continue; }
+            if client.id == "codex" { cat.imports.codex = client.access.credentials; }
+            if client.id == "cursor" { cat.imports.cursor = client.access.credentials; }
+            if client.id == "grok" { cat.imports.grok = client.access.credentials; }
+            if client.id == "quark" { cat.imports.quark = client.access.credentials; }
+        }
     }
+    accounts::load(cat, home, pref.version);
+    let selected = pref.model[..];
     if selected.len > 0 {
         cat.current = config::lookup(cat, selected);
         if cat.current < 0 {
@@ -651,7 +670,20 @@ fn agent_options(cwd: const u8[:], state: const u8[:], product: const u8[:], out
         current_model.append(config::model_id(cat, cat.current)[..]);
     }
     let mode_val = if active_mode.len > 0 { active_mode } else { "yolo" };
-    out.append("{\"options\":[{\"id\":\"model\",\"name\":\"Model\",\"description\":null,\"category\":\"model\",\"currentValue\":");
+    var description: u8[>..] = [];
+    for failure in cat.import_failures {
+        if description.len > 0 { description.push('\n'); }
+        format(description, desktopharness::name(failure.source), " · ");
+        if failure.issue == .Credentials { description.append("Sign in to the client and refresh models."); }
+        else if failure.issue == .Client { description.append("Install the CLI and check its executable path."); }
+        else if failure.issue == .Models { description.append("Could not load the model list. Refresh it in the client and retry."); }
+        else if failure.issue == .Version { description.append("No model list for the pinned version. Refresh that client or clear the pin."); }
+        else if failure.issue == .Disabled { description.append("Account import is disabled in the host environment."); }
+        else { description.append("Check for a conflicting provider in the configuration."); }
+    }
+    out.append("{\"options\":[{\"id\":\"model\",\"name\":\"Model\",\"description\":");
+    if description.len > 0 { out.append(value::quoted(description)); } else { out.append("null"); }
+    out.append(",\"category\":\"model\",\"currentValue\":");
     if current_model.len > 0 { out.append(value::quoted(current_model)[..]); }
     else { out.append("\"\""); }
     out.append(",\"choices\":[");
@@ -746,7 +778,7 @@ fn patch_notifications(current: Notifications&, patch: json::Node?) -> bool {
     return true;
 }
 
-fn read_settings_patches(state: const u8[:], idle: i64&, close: bool&, timeout: i64&, port: i64&, resume: bool&, editor: u8[>..]&, notifications: Notifications&, auto_title: bool&) {
+fn read_settings_patches(state: const u8[:], idle: i64&, close: bool&, timeout: i64&, port: i64&, resume: bool&, editor: u8[>..]&, notifications: Notifications&, auto_title: bool&, strict_isolation: bool&) {
     var raw: u8[>..] = [];
     if !store::read_bounded(config::join_path(state, "desktop-settings.jsonl"), 1048576, raw) { return; }
     for line in split(raw, '\n') {
@@ -765,6 +797,10 @@ fn read_settings_patches(state: const u8[:], idle: i64&, close: bool&, timeout: 
         if json::member(patch, "externalEditor") { editor.clear(); editor.append(value::text(patch, "externalEditor")); }
         patch_notifications(notifications, patch);
         if json::member(patch, "autoTitle") { auto_title = value::flag(patch, "autoTitle"); }
+        if json::member(patch, "strictIsolation") {
+            let value, valid = json::as_bool(json::member(patch, "strictIsolation"));
+            if valid { strict_isolation = value; }
+        }
     }
 }
 
@@ -777,15 +813,13 @@ fn settings_get(state: const u8[:], out: u8[>..]&, local: bool) {
     var editor: u8[>..] = [];
     var notifications = Notifications { .. };
     var auto_title = false;
-    read_settings_patches(state, idle, close, timeout, port, resume, editor, notifications, auto_title);
+    var strict_isolation = false;
+    read_settings_patches(state, idle, close, timeout, port, resume, editor, notifications, auto_title, strict_isolation);
     let editor_json: u8[>..] = if editor.len > 0 { value::quoted(editor)[..] } else { str("null") };
-    out.append("{\"agents\":{");
-    var selected: u8[>..] = [];
-    if local && desktopharness::startup_model(state, selected) && selected.len > 0 {
-        format(out, "\"aster\":{\"enabled\":true,\"binaryPath\":null,\"extraArgs\":[\"--model\",",
-            value::quoted(selected)[..], "],\"env\":{}}");
-    }
-    out.append(str("},\"customAcpAgents\":[],\"idleReleaseMinutes\":", idle,
+    out.append("{\"agents\":");
+    desktopharness::settings_json(state, local, out);
+    if local { desktopharness::access_json(state, out); }
+    out.append(str(",\"customAcpAgents\":[],\"idleReleaseMinutes\":", idle,
         ",\"closeToTray\":", close, ",\"confirmationTimeoutSecs\":", timeout, ",\"port\":", port,
         ",\"remoteResume\":", resume, ",\"externalEditor\":", editor_json[..],
         ",\"notificationsEnabled\":", notifications.mode[..] != "off",
@@ -794,7 +828,7 @@ fn settings_get(state: const u8[:], out: u8[>..]&, local: bool) {
         ",\"onError\":", notifications.error, ",\"backgroundOnly\":", notifications.background,
         ",\"badgeEnabled\":", notifications.badge, ",\"badgeScope\":", value::quoted(notifications.scope)[..],
         ",\"badgeClear\":", value::quoted(notifications.clear)[..], "},\"autoTitle\":", auto_title,
-        "}"));
+        ",\"strictIsolation\":", strict_isolation || config::env_flag("ASTER_STRICT_ISOLATION"), "}"));
 }
 
 fn settings_update(payload: const u8[:], state: const u8[:], out: u8[>..]&, local: bool) -> bool {
@@ -803,18 +837,23 @@ fn settings_update(payload: const u8[:], state: const u8[:], out: u8[>..]&, loca
     let request, issue = json::parse(payload, nodes, decoded);
     let patch = json::member(json::member(request, "params"), "patch");
     if issue.len != 0 || !value::fields(patch,
-        " agents customAcpAgents idleReleaseMinutes closeToTray confirmationTimeoutSecs port remoteResume externalEditor notificationsEnabled notifications autoTitle ") { return false; }
+        " agents clientAccess customAcpAgents idleReleaseMinutes closeToTray confirmationTimeoutSecs port remoteResume externalEditor notificationsEnabled notifications autoTitle strictIsolation ") { return false; }
     var notifications = Notifications { .. };
     if !patch_notifications(notifications, patch) { return false; }
+    if json::member(patch, "strictIsolation") {
+        let _, valid = json::as_bool(json::member(patch, "strictIsolation"));
+        if !valid { return false; }
+    }
+    if !local && !value::fields(patch, " agents notifications notificationsEnabled idleReleaseMinutes ") { return false; }
+    var prefs: desktopharness::Preference[>..] = [];
+    if !desktopharness::read_preferences(state, prefs) ||
+       !desktopharness::patch_agents(prefs, json::member(patch, "agents"), local) ||
+       !desktopharness::patch_access(prefs, json::member(patch, "clientAccess")) { return false; }
     if !store::private_dir(state) { return false; }
     let file = config::join_path(state, "desktop-settings.jsonl");
-    let aster = json::member(json::member(patch, "agents"), "aster");
-    let model_patch = json::member(aster, "extraArgs");
-    var selected: u8[>..] = [];
-    if model_patch && (!local || !desktopharness::model_patch(patch, selected)) { return false; }
     var raw: u8[>..] = [];
     if stat_kind(file, false) != 0 && !store::read_bounded(file, 1048576, raw) { return false; }
-    format(raw, "{\"startupModelV1\":", model_patch != null, ",\"params\":{\"patch\":", value::encode(patch)[..], "}}\n");
+    format(raw, "{\"launchSettingsV1\":true,\"clientAccessV1\":true,\"params\":{\"patch\":", value::encode(patch)[..], "}}\n");
     if raw.len > 1048576 || !store::write_private(file, raw) { return false; }
     settings_get(state, out, local);
     return true;

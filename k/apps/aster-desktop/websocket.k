@@ -83,6 +83,7 @@ struct LiveThread {
     last_error: bool = false,
     archived: bool = false,
     pinned: bool = false,
+    created_here: bool = false,
 }
 
 struct ItemSlot {
@@ -175,6 +176,8 @@ fn invalidate_standby(hub: Hub&, workspace: const u8[:], state: const u8[:], pro
     spawn_standby(hub, workspace, state, product);
 }
 
+// A changed account policy applies at the next turn, without interrupting
+// an in-flight prompt or its permission response.
 fn release_workers(hub: Hub&, agents: json::Node?, all: bool, only: const u8[:] = "") {
     for i in MAX_THREADS {
         let agent = hub.threads[i].agent_id[..];
@@ -323,6 +326,74 @@ fn send_frame(socket: i64, opcode: u8, payload: const u8[:]) -> bool {
 
 fn send_text(socket: i64, payload: const u8[:]) -> bool {
     return send_frame(socket, ws::OP_TEXT, payload);
+}
+
+fn installed_codex_candidate(state: const u8[:], candidate: const u8[:]) -> bool {
+    var paths: u8[>..] = [];
+    desktopharness::codex_candidates(paths, state, true);
+    var nodes: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let root, issue = json::parse(paths, nodes, decoded);
+    if issue.len != 0 || !value::is_array(root) { return false; }
+    guard root else { return false; }
+    var entry = root.first;
+    while entry {
+        let binary, valid = json::as_string(entry);
+        if valid && candidate == binary[..] { return true; }
+        entry .= entry.next;
+    }
+    return false;
+}
+
+fn codex_candidate_results(paths: const u8[:], cwd: const u8[:], session_id: const u8[:], state: const u8[:], out: u8[>..]&) {
+    out.clear();
+    out.append("[");
+    var nodes: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let root, issue = json::parse(paths, nodes, decoded);
+    var first = true;
+    if issue.len == 0 && value::is_array(root) {
+        guard root else { out.push(']'); return; }
+        var entry = root.first;
+        while entry {
+            let binary, valid = json::as_string(entry);
+            if valid && binary.len > 0 {
+                var probe_result: u8[>..] = [];
+                var source: u8[>..] = [];
+                desktopharness::codex_source(binary[..], source, state);
+                if session_id.len == 0 {
+                    var detected: u8[>..] = [];
+                    desktopcodex::cli_version(binary, state, detected);
+                    desktopcodex::append_probe_result(probe_result, binary, source[..], "",
+                        if detected.len > 0 { "unverified" } else { "unavailable" }, detected[..],
+                        if detected.len > 0 { "" } else { "version_unavailable" }, desktopcodex::CODEX_PROBE_MS);
+                } else {
+                    desktopcodex::probe(binary[..], cwd, session_id, state, probe_result);
+                }
+                var probe_nodes: json::Node[>..] = [];
+                var probe_decoded: u8[>..] = [];
+                let probe, probe_issue = json::parse(probe_result, probe_nodes, probe_decoded);
+                let capability = if probe_issue.len == 0 { value::text(probe, "capability") } else { "unavailable" };
+                let reason = if probe_issue.len == 0 { value::text(probe, "failureReason") } else { "probe_failed" };
+                var version = str(value::text(probe, "version"));
+                if version.len == 0 && session_id.len > 0 && capability != "unavailable" && capability != "timeout" {
+                    desktopcodex::cli_version(binary, state, version);
+                }
+                let encoded_version: u8[>..] = if version.len > 0 && version.len <= 128 && config::clean(version) { value::quoted(version) } else { str("null") };
+                if !first { out.push(','); }
+                first = false;
+                format(out, "{\"candidatePath\":", value::quoted(binary[..])[..],
+                    ",\"candidateSource\":", value::quoted(source[..])[..],
+                    ",\"version\":", encoded_version[..],
+                    ",\"capability\":", value::quoted(if capability.len > 0 { capability[..] } else { "unavailable" })[..],
+                    ",\"failureReason\":");
+                if reason.len > 0 { out.append(value::quoted(reason[..])[..]); } else { out.append("null"); }
+                format(out, ",\"probeDeadlineMs\":", desktopcodex::CODEX_PROBE_MS, "}");
+            }
+            entry .= entry.next;
+        }
+    }
+    out.push(']');
 }
 
 fn reply_rpc_error(sock: i64, id: const u8[:], code: const u8[:], message: const u8[:]) {
@@ -792,10 +863,6 @@ fn extract_content(params: json::Node?, agent: const u8[:], out: u8[>..]&, block
     return (out.len > 0 || image) && out.len <= 1048576 && blocks.len <= 8384512;
 }
 
-fn builtin_agents(product: const u8[:], out: u8[>..]&) {
-    desktopharness::agents_json(product, out);
-}
-
 fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx: i64, payload: const u8[:],
               workspace: const u8[:], state: const u8[:], product: const u8[:], secret: const u8[:]) {
     let sock = hub.clients[cidx].socket;
@@ -853,10 +920,246 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
         reply_unsupported(sock, id[..], method);
         return;
     }
+    if method == "agents.refresh" && !hub.clients[cidx].lan {
+        let task = AsyncRpcTask { connection: hub.clients[cidx].connection, cidx: cidx, id: id[..], method: method, arg1: "", arg2: "", workspace: workspace, product: product, state: state };
+        thread_spawn(async_rpc_worker, copy(task));
+        return;
+    }
     if method == "agents.list" || method == "agents.refresh" {
         var out: u8[>..] = [];
-        builtin_agents(product, out);
+        let probe = desktopharness::CodeBuddyProbe { .. };
+        desktopharness::agents_json(product, out, state, probe);
         send_text(sock, str("{\"id\":", id[..], ",\"result\":", out[..], "}"));
+        return;
+    }
+    if method == "agents.probe" || method == "agents.switch_and_retry" {
+        let codex = desktopharness::settings(state, "codex");
+        if !codex.enabled || (!codex.access.history && (method == "agents.switch_and_retry" || value::text(params, "sessionId").len > 0)) {
+            reply_rpc_error(sock, id[..], "forbidden", "Codex invocation or session history is disabled in client access settings");
+            return;
+        }
+    }
+    if starts_with(method, "threads.") {
+        let scoped_id = value::text(params, "threadId");
+        let colon = find(scoped_id, ":");
+        let source = if colon > 0 { scoped_id[..colon] } else { "" };
+        if source == "claude" || source == "codex" {
+            let active = find_live(hub, scoped_id);
+            if (active < 0 || !hub.threads[active].created_here) && !desktopharness::settings(state, source).access.history {
+                reply_rpc_error(sock, id[..], "forbidden", "This client's native history is disabled in client access settings");
+                return;
+            }
+        }
+    }
+    if method == "agents.probe" {
+        let agent_id = value::text(params, "agentId");
+        if agent_id.len > 0 && agent_id != "codex" {
+            reply_rpc_error(sock, id[..], "bad_request", "Only the Codex harness supports capability probes");
+            return;
+        }
+        if hub.clients[cidx].lan {
+            reply_rpc_error(sock, id[..], "forbidden", "Codex probes require a local connection");
+            return;
+        }
+        let session_id = value::text(params, "sessionId");
+        let requested_cwd = value::text(params, "cwd");
+        let base = if requested_cwd.len > 0 { requested_cwd } else { workspace };
+        let enumerate = value::flag(params, "enumerateCandidates");
+        let sid = json::member(params, "sessionId");
+        let versions_only = enumerate && agent_id == "codex" && sid && value::encode(sid)[..] == "null";
+        if session_id.len == 0 && !versions_only {
+            reply_rpc_error(sock, id[..], "bad_request", "Missing sessionId");
+            return;
+        }
+        if enumerate {
+            let task = AsyncRpcTask { connection: hub.clients[cidx].connection, cidx: cidx, id: id[..], method: method, arg1: base, arg2: session_id, workspace: workspace, product: product, state: state, include_alternatives: value::flag(params, "includeAlternatives") };
+            thread_spawn(async_rpc_worker, copy(task));
+            return;
+        }
+        var candidates: u8[>..] = [];
+        desktopharness::codex_candidates(candidates, state);
+        var binary: u8[>..] = [];
+        if !desktopharness::resolve_binary("codex", binary, state) {
+            var missing: u8[>..] = [];
+            desktopcodex::append_probe_result(missing, "", "", session_id, "unavailable", "", "not_found", desktopcodex::CODEX_PROBE_MS);
+            missing.resize(missing.len - 1, 0);
+            missing.append(",\"candidatePaths\":");
+            missing.append(candidates[..]);
+            missing.push('}');
+            send_text(sock, str("{\"id\":", id[..], ",\"result\":", missing[..], "}"));
+            return;
+        }
+        let requested_path = value::text(params, "candidatePath");
+        if requested_path.len > 0 && requested_path != binary[..] {
+            reply_rpc_error(sock, id[..], "candidate_not_selected", "Explicit Codex executable configuration is authoritative");
+            return;
+        }
+        var probe_result: u8[>..] = [];
+        desktopcodex::probe(binary[..], base[..], session_id[..], state[..], probe_result);
+        if probe_result.len > 0 && probe_result[probe_result.len - 1] == '}' {
+            probe_result.resize(probe_result.len - 1, 0);
+            probe_result.append(",\"candidatePaths\":");
+            probe_result.append(candidates[..]);
+            probe_result.push('}');
+        }
+        send_text(sock, str("{\"id\":", id[..], ",\"result\":", probe_result[..], "}"));
+        return;
+    }
+    if method == "agents.switch_and_retry" {
+        let agent_id = value::text(params, "agentId");
+        let tid = value::text(params, "threadId");
+        let separator = find(tid, ":");
+        let requested_agent = if separator > 0 { tid[..separator] } else { agent_id };
+        let native = if separator > 0 && separator + 1 < tid.len { tid[separator + 1..] } else { "" };
+        let draft = value::text(params, "draft");
+        if (agent_id.len > 0 && agent_id != "codex") || requested_agent != "codex" || native.len == 0 {
+            reply_rpc_error(sock, id[..], "bad_request", "switch_and_retry requires a Codex thread");
+            return;
+        }
+        if draft.len == 0 || draft.len > 1048576 {
+            reply_rpc_error(sock, id[..], "bad_request", "Draft must contain between 1 and 1048576 bytes");
+            return;
+        }
+        var selected: u8[>..] = [];
+        if !desktopharness::resolve_binary("codex", selected, state) {
+            var unavailable: u8[>..] = [];
+            desktopcodex::append_switch_result(unavailable, tid, native, draft, "", "", "rejected", "not_found", false);
+            send_text(sock, str("{\"id\":", id[..], ",\"result\":", unavailable[..], "}"));
+            return;
+        }
+        let requested_path = value::text(params, "candidatePath");
+        let candidate = if requested_path.len > 0 { requested_path } else { selected[..] };
+        var source: u8[>..] = [];
+        desktopharness::codex_source(candidate, source, state);
+        if candidate != selected[..] {
+            var mismatch: u8[>..] = [];
+            desktopcodex::append_switch_result(mismatch, tid, native, draft, candidate, source[..], "rejected", "candidate_not_selected", false);
+            send_text(sock, str("{\"id\":", id[..], ",\"result\":", mismatch[..], "}"));
+            return;
+        }
+        let lidx = find_live(hub, tid);
+        if lidx >= 0 && hub.threads[lidx].acp_alive {
+            var busy: u8[>..] = [];
+            desktopcodex::append_switch_result(busy, tid, native, draft, candidate, source[..], "rejected", "thread_busy", false);
+            send_text(sock, str("{\"id\":", id[..], ",\"result\":", busy[..], "}"));
+            return;
+        }
+        if lidx < 0 && !desktophistory::exists("codex", native) {
+            var missing: u8[>..] = [];
+            desktopcodex::append_switch_result(missing, tid, native, draft, candidate, source[..], "rejected", "not_resumable", false);
+            send_text(sock, str("{\"id\":", id[..], ",\"result\":", missing[..], "}"));
+            return;
+        }
+        let requested_cwd = value::text(params, "cwd");
+        let base = if lidx >= 0 && hub.threads[lidx].cwd.len > 0 { hub.threads[lidx].cwd[..] }
+                   else if requested_cwd.len > 0 { requested_cwd } else { workspace };
+        var probe_result: u8[>..] = [];
+        if !desktopcodex::probe(candidate, base, native, state, probe_result) {
+            var probe_nodes: json::Node[>..] = [];
+            var probe_decoded: u8[>..] = [];
+            let probe_doc, probe_error = json::parse(probe_result, probe_nodes, probe_decoded);
+            let reason = if probe_error.len == 0 { value::text(probe_doc, "failureReason") } else { "probe_failed" };
+            var stable_reason: u8[>..] = [];
+            if reason.len > 0 { stable_reason.append(reason); }
+            var rejected: u8[>..] = [];
+            desktopcodex::append_switch_result(rejected, tid, native, draft, candidate, source[..], "rejected",
+                if stable_reason.len > 0 { stable_reason[..] } else { "incompatible" }, false);
+            send_text(sock, str("{\"id\":", id[..], ",\"result\":", rejected[..], "}"));
+            return;
+        }
+        let slot = if lidx >= 0 { lidx } else { alloc_live(hub) };
+        if slot < 0 {
+            var busy: u8[>..] = [];
+            desktopcodex::append_switch_result(busy, tid, native, draft, candidate, source[..], "rejected", "busy", false);
+            send_text(sock, str("{\"id\":", id[..], ",\"result\":", busy[..], "}"));
+            return;
+        }
+        let cmd_ch = channel::open_bytes(32, 1048576);
+        let ready_ch = channel::open_bytes(1, 512);
+        let launch = desktopcodex::Launch {
+            slot: slot,
+            cwd: base,
+            state: state,
+            session_id: native,
+            binary: candidate,
+            model: if lidx >= 0 { hub.threads[lidx].model[..] } else { "" },
+            mode: if lidx >= 0 { hub.threads[lidx].mode[..] } else { "default" },
+            prompt: "",
+            cmd_ch: cmd_ch,
+            ready_ch: ready_ch,
+        };
+        let worker = thread_spawn(desktopcodex::session_worker, copy(launch));
+        var ready_raw: u8[>..] = [];
+        var ready_ok = false;
+        var resumed_id: u8[>..] = [];
+        for _ in 0..8000 {
+            let got = channel::try_recv(ready_ch, ready_raw);
+            if got == 1 {
+                if starts_with(ready_raw, "OK:") && ready_raw.len > 3 {
+                    resumed_id.append(ready_raw[3..]);
+                    ready_ok = true;
+                }
+                break;
+            }
+            if got < 0 { break; }
+            sleep_ms(1);
+        }
+        channel::release(ready_ch);
+        if !ready_ok {
+            channel::try_send(cmd_ch, "{\"op\":\"detach\"}");
+            channel::close(cmd_ch);
+            channel::release(cmd_ch);
+            var failed: u8[>..] = [];
+            desktopcodex::append_switch_result(failed, tid, native, draft, candidate, source[..], "rejected", "spawn_failed", false);
+            send_text(sock, str("{\"id\":", id[..], ",\"result\":", failed[..], "}"));
+            return;
+        }
+        if resumed_id[..] != native {
+            channel::try_send(cmd_ch, "{\"op\":\"detach\"}");
+            channel::close(cmd_ch);
+            channel::release(cmd_ch);
+            var changed: u8[>..] = [];
+            desktopcodex::append_switch_result(changed, tid, native, draft, candidate, source[..], "rejected", "session_changed", false);
+            send_text(sock, str("{\"id\":", id[..], ",\"result\":", changed[..], "}"));
+            return;
+        }
+        if lidx < 0 {
+            clear_thread_items(hub, slot);
+            hub.threads[slot] = LiveThread {
+                active: true, agent_id: "codex", turn_state: 1, seq: 0, ordinal: 0, turn_counter: 1,
+                active_msg_slot: -1, active_thought_slot: -1, cmd_ch: cmd_ch, worker_thread: worker, acp_alive: true, ..
+            };
+            hub.threads[slot].id.append(tid);
+            hub.threads[slot].native_id.append(native);
+            hub.threads[slot].cwd.append(base);
+        } else {
+            hub.threads[slot].active = true;
+            hub.threads[slot].turn_state = 1;
+            hub.threads[slot].last_error = false;
+            hub.threads[slot].cmd_ch = cmd_ch;
+            hub.threads[slot].worker_thread = worker;
+            hub.threads[slot].acp_alive = true;
+        }
+        hub.threads[slot].ordinal++;
+        let ord = hub.threads[slot].ordinal;
+        let mid = str("m-", ord);
+        hub.threads[slot].current_turn_id.clear();
+        hub.threads[slot].current_turn_id.append(mid[..]);
+        let user_item = str("{\"id\":", value::quoted(mid)[..], ",\"ordinal\":", ord,
+            ",\"ts\":null,\"turnId\":", value::quoted(mid)[..],
+            ",\"type\":\"user_message\",\"content\":[{\"type\":\"text\",\"text\":", value::quoted(draft)[..], "}]}");
+        push_item(hub, slot, ord, "", user_item[..]);
+        broadcast_thread_event(hub, slot, str("{\"type\":\"item_added\",\"item\":", user_item[..], "}")[..]);
+        if channel::try_send(cmd_ch, str("{\"op\":\"send\",\"text\":", value::quoted(draft)[..], "}")[..]) != 1 {
+            hub.threads[slot].last_error = true;
+            var failed: u8[>..] = [];
+            desktopcodex::append_switch_result(failed, tid, native, draft, candidate, source[..], "rejected", "queue_unavailable", false);
+            send_text(sock, str("{\"id\":", id[..], ",\"result\":", failed[..], "}"));
+            return;
+        }
+        var started: u8[>..] = [];
+        desktopcodex::append_switch_result(started, tid, native, draft, candidate, source[..], "started", "", true);
+        send_text(sock, str("{\"id\":", id[..], ",\"result\":", started[..], "}"));
         return;
     }
     if method == "agents.authenticate" {
@@ -955,6 +1258,7 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
                 let needle = str("|", hub.threads[i].native_id[..], "|");
                 seen_ids.append(needle[..]);
                 seen_ids.append(str("|", hub.threads[i].agent_id[..], ":", hub.threads[i].native_id[..], "|")[..]);
+                if !hub.threads[i].created_here && !desktopharness::settings(state, hub.threads[i].agent_id).access.history { continue; }
                 if !first { out.push(','); }
                 first = false;
                 format_live_summary(hub.threads[i], out);
@@ -970,6 +1274,7 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
         var first = true;
         for i in MAX_THREADS {
             if hub.threads[i].active && hub.threads[i].turn_state != 0 {
+                if !hub.threads[i].created_here && !desktopharness::settings(state, hub.threads[i].agent_id).access.history { continue; }
                 if !first { out.push(','); }
                 first = false;
                 format_live_summary(hub.threads[i], out);
@@ -992,8 +1297,12 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
             send_text(sock, str("{\"id\":", id[..], ",\"error\":{\"code\":\"agent_unavailable\",\"message\":\"Unknown harness\"}}"));
             return;
         }
+        if !desktopharness::settings(state, agent_id).enabled {
+            reply_rpc_error(sock, id[..], "agent_unavailable", "Harness is disabled");
+            return;
+        }
         var discovered_binary: u8[>..] = [];
-        let installed = agent_id == "aster" || desktopharness::resolve_binary(agent_id, discovered_binary);
+        let installed = agent_id == "aster" || desktopharness::resolve_binary(agent_id, discovered_binary, state);
         if !installed {
             send_text(sock, str("{\"id\":", id[..], ",\"error\":{\"code\":\"agent_unavailable\",\"message\":", value::quoted(str("Harness is not installed: ", agent_id)[..]), "}}"));
             return;
@@ -1101,6 +1410,7 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
             cmd_ch: if acp_started { cmd_ch } else { channel::ByteChannel { id: 0 } },
             worker_thread: worker,
             acp_alive: acp_started,
+            created_here: true,
             ..
         };
         hub.threads[slot].id.append(thread_id[..]);
@@ -1205,7 +1515,11 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
         var text: u8[>..] = [];
         var blocks: u8[>..] = [];
         if !extract_content(params, requested_agent, text, blocks) {
-            send_text(sock, str("{\"id\":", id[..], ",\"error\":{\"code\":\"bad_request\",\"message\":\"Missing message content\"}}"));
+            send_text(sock, str("{\"id\":", id[..], ",\"error\":{\"code\":\"bad_request\",\"message\":\"Missing, unsupported or oversized message content\"}}"));
+            return;
+        }
+        if !desktopharness::settings(state, requested_agent).enabled {
+            reply_rpc_error(sock, id[..], "agent_unavailable", "Harness is disabled");
             return;
         }
         let lidx = find_live(hub, tid);
@@ -1220,9 +1534,18 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
                 return;
             }
         }
+        let candidate = value::text(params, "codexCandidate");
+        if json::member(params, "codexCandidate") {
+            if hub.clients[cidx].lan || requested_agent != "codex" || candidate.len == 0 ||
+               (lidx >= 0 && hub.threads[lidx].acp_alive) || !desktophistory::exists("codex", native) ||
+               !installed_codex_candidate(state, candidate) {
+                reply_rpc_error(sock, id[..], "candidate_not_selected", "Choose an installed Codex for a local inactive session");
+                return;
+            }
+        }
         var acp_bin: u8[>..] = [];
         var discovered_binary: u8[>..] = [];
-        let has_agent = (requested_agent == "aster" && desktopacp::find_acp_binary(acp_bin)) || (requested_agent != "aster" && desktopharness::resolve_binary(requested_agent, discovered_binary));
+        let has_agent = candidate.len > 0 || (requested_agent == "aster" && desktopacp::find_acp_binary(acp_bin)) || (requested_agent != "aster" && desktopharness::resolve_binary(requested_agent, discovered_binary, state));
         if lidx >= 0 && hub.threads[lidx].acp_alive {
             let next_st = desktop_policy::turn_next(hub.threads[lidx].turn_state, 0);
             if next_st < 0 {
@@ -1283,9 +1606,9 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
                 let tmode = if lidx >= 0 { str(hub.threads[lidx].mode[..]) } else { str("yolo") };
                 let claimed = requested_agent == "aster" && claim_standby(hub, slot, base[..], native, false, tmodel[..], tmode[..], blocks[..], false, true,
                     workspace, state, product, cmd_ch, ready_ch, worker);
+                if !claimed { ready_ch = channel::open_bytes(1, 512); }
                 if !claimed && requested_agent == "aster" {
                     cmd_ch = channel::open_bytes(32, 1048576);
-                    ready_ch = channel::open_bytes(1, 512);
                     let launch = desktopacp::Launch {
                         slot: slot,
                         agent_id: requested_agent,
@@ -1304,12 +1627,12 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
                 }
                 if !claimed && requested_agent == "claude" {
                     cmd_ch = channel::open_bytes(32, 1048576);
-                    let launch = desktopclaude::Launch { slot: slot, cwd: base[..], state: state, session_id: native, model: tmodel[..], mode: tmode[..], prompt: text[..], resume: desktophistory::exists("claude", native), cmd_ch: cmd_ch, ready_ch: ready_ch };
+                    let launch = desktopclaude::Launch { slot: slot, cwd: base[..], state: state, session_id: native, model: tmodel[..], mode: tmode[..], prompt: text[..], resume: desktopharness::settings(state, "claude").access.history && desktophistory::exists("claude", native), cmd_ch: cmd_ch, ready_ch: ready_ch };
                     worker = thread_spawn(desktopclaude::session_worker, copy(launch));
                 }
                 if !claimed && requested_agent == "codex" {
                     cmd_ch = channel::open_bytes(32, 1048576);
-                    let launch = desktopcodex::Launch { slot: slot, cwd: base[..], state: state, session_id: native, model: tmodel[..], mode: tmode[..], prompt: text[..], cmd_ch: cmd_ch, ready_ch: ready_ch };
+                    let launch = desktopcodex::Launch { slot: slot, cwd: base[..], state: state, session_id: native, binary: candidate, model: tmodel[..], mode: tmode[..], prompt: text[..], cmd_ch: cmd_ch, ready_ch: ready_ch };
                     worker = thread_spawn(desktopcodex::session_worker, copy(launch));
                 }
                 if !claimed && requested_agent != "aster" && requested_agent != "claude" && requested_agent != "codex" {
@@ -1553,7 +1876,7 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
             return;
         }
         var binary: u8[>..] = [];
-        if !desktopharness::resolve_binary(agent_id, binary) {
+        if !desktopharness::resolve_binary(agent_id, binary, state) {
             reply_rpc_error(sock, id[..], "agent_unavailable", "Harness is not installed");
             return;
         }
@@ -1599,6 +1922,7 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
             cmd_ch: cmd_ch,
             worker_thread: worker,
             acp_alive: true,
+            created_here: true,
             ..
         };
         hub.threads[slot].id.append(thread_id[..]);
@@ -1866,10 +2190,15 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
     }
     if method == "settings.update" {
         var out: u8[>..] = [];
+        let isolation_patch = json::member(json::member(params, "patch"), "strictIsolation");
+        let isolated = isolation_patch && desktopacp::strict_isolation(state);
         if desktopdata::settings_update(payload, state, out, !hub.clients[cidx].lan) {
+            let changed = isolation_patch && isolated != desktopacp::strict_isolation(state);
+            let access = json::member(json::member(params, "patch"), "clientAccess");
+            if access && !changed { release_workers(hub, access, false, "aster"); }
             let agents = json::member(json::member(params, "patch"), "agents");
-            if json::member(json::member(agents, "aster"), "extraArgs") {
-                release_workers(hub, agents, false, "aster");
+            if changed || agents { release_workers(hub, agents, changed); }
+            if changed || access || json::member(agents, "aster") {
                 invalidate_standby(hub, workspace, state, product);
             }
             send_text(sock, str("{\"id\":", id[..], ",\"result\":", out[..], "}"));
@@ -1991,13 +2320,27 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
         return;
     }
     if method == "providers.file" {
-        var out: u8[>..] = [];
-        if desktopdata::provider_file_action(params, workspace, product, out) {
-            invalidate_standby(hub, workspace, state, product);
-            send_text(sock, str("{\"id\":", id[..], ",\"result\":", out[..], "}"));
-        } else {
-            send_text(sock, str("{\"id\":", id[..], ",\"error\":{\"code\":\"internal\",\"message\":\"Provider file unavailable\"}}"));
+        if hub.clients[cidx].lan {
+            reply_rpc_error(sock, id[..], "forbidden", "Provider files require a local client");
+            return;
         }
+        let action = value::text(params, "action");
+        var out: u8[>..] = [];
+        if action == "reload" {
+            if !value::fields(params, " action ") {
+                reply_rpc_error(sock, id[..], "bad_request", "Unexpected reload parameters");
+                return;
+            }
+            out.append("{\"entries\":[]}");
+        } else if !desktopdata::provider_file_action(params, workspace, product, out) {
+            reply_rpc_error(sock, id[..], "internal", "Provider file unavailable");
+            return;
+        }
+        if action == "reload" || action == "remove" {
+            release_workers(hub, params, false, "aster");
+            invalidate_standby(hub, workspace, state, product);
+        }
+        send_text(sock, str("{\"id\":", id[..], ",\"result\":", out[..], "}"));
         return;
     }
     if method == "remote.status" {
@@ -2050,7 +2393,7 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
     }
     if method == "skills" {
         var out: u8[>..] = [];
-        desktopcatalog::skills(value::text(params, "path"), out);
+        desktopcatalog::skills(value::text(params, "path"), state, out);
         send_text(sock, str("{\"id\":", id[..], ",\"result\":", out[..], "}"));
         return;
     }
@@ -2120,6 +2463,7 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
     if method == "storage.set" {
         var out: u8[>..] = [];
         if desktopdata::storage_set(state, params, out) {
+            if value::text(params, "kind") == "quick_chats" { invalidate_standby(hub, workspace, state, product); }
             send_text(sock, str("{\"id\":", id[..], ",\"result\":", out[..], "}"));
             broadcast_all(hub, str("{\"event\":\"storage.updated\",\"data\":", out[..], "}")[..]);
         } else {
@@ -2653,6 +2997,7 @@ struct AsyncRpcTask {
     workspace: u8[],
     product: u8[],
     state: u8[] = "",
+    include_alternatives: bool = false,
 }
 
 thread_fn async_rpc_worker(task: AsyncRpcTask) {
@@ -2678,6 +3023,15 @@ thread_fn async_rpc_worker(task: AsyncRpcTask) {
         format(payload, "{\"id\":", task.id[..], ",\"result\":", out[..], "}");
     } else if task.method[..] == "workspace.worktrees" {
         desktopdata::git_worktrees(task.arg1[..], task.workspace[..], out);
+        format(payload, "{\"id\":", task.id[..], ",\"result\":", out[..], "}");
+    } else if task.method[..] == "agents.probe" {
+        var paths: u8[>..] = [];
+        desktopharness::codex_candidates(paths, task.state[..], task.arg2.len == 0 || task.include_alternatives);
+        codex_candidate_results(paths[..], task.arg1[..], task.arg2[..], task.state[..], out);
+        format(payload, "{\"id\":", task.id[..], ",\"result\":{\"candidatePaths\":", paths[..],
+            ",\"candidateResults\":", out[..], "}}");
+    } else if task.method[..] == "agents.refresh" {
+        desktopacp::refresh_agents(task.state, task.product, out);
         format(payload, "{\"id\":", task.id[..], ",\"result\":", out[..], "}");
     } else if task.method[..] == "providers.probe" {
         let status = desktopproviders::probe(task.arg1, out);

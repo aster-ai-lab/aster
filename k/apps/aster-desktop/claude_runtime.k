@@ -113,19 +113,21 @@ thread_fn session_worker(launch: Launch) {
     var binary: u8[>..] = [];
     let token = sync::cancel_token_new();
     defer sync::cancel_token_release(token);
-    if !desktopharness::resolve_binary("claude", binary) {
+    if !desktopharness::resolve_binary("claude", binary, launch.state) {
         if launch.ready_ch.id != 0 { channel::try_send(launch.ready_ch, "ERR:spawn"); }
         desktopev::post(desktopev::HostEvent { kind: desktopev::ACP_ERROR, slot: launch.slot, data: "Claude Code executable not found", .. });
         desktopev::post(desktopev::HostEvent { kind: desktopev::ACP_EXITED, slot: launch.slot, .. });
         return;
     }
     var argv: u8[>..] = [];
-    let resume = launch.resume || (launch.fork_from.len == 0 && desktophistory::exists("claude", launch.session_id[..]));
+    let resume = launch.resume || (launch.fork_from.len == 0 && desktopharness::settings(launch.state[..], "claude").access.history && desktophistory::exists("claude", launch.session_id[..]));
     desktopharness::append_claude_argv(binary[..], launch.session_id[..], launch.model[..], launch.mode[..], argv, resume, launch.fork_from[..]);
     var env_block: u8[>..] = [];
-    desktopacp::build_acp_env(launch.state[..], env_block);
+    let pref = desktopharness::settings(launch.state[..], "claude");
+    desktopharness::apply_arguments(pref, argv);
+    desktopacp::build_acp_env(launch.state[..], env_block, pref.search, "", if pref.access.managed { "claude" } else { "" });
     var peer = rpc::Peer { .. };
-    if !rpc::open(peer, argv[..], launch.cwd[..], token, 3600000, false, env_block[..]) {
+    if !pref.enabled || env_block.len == 0 || !rpc::open(peer, argv[..], launch.cwd[..], token, 3600000, false, env_block[..]) {
         if launch.ready_ch.id != 0 { channel::try_send(launch.ready_ch, "ERR:spawn"); }
         desktopev::post(desktopev::HostEvent { kind: desktopev::ACP_ERROR, slot: launch.slot, data: "Failed to start Claude Code", .. });
         desktopev::post(desktopev::HostEvent { kind: desktopev::ACP_EXITED, slot: launch.slot, .. });

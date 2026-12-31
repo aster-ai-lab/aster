@@ -447,9 +447,10 @@ fn list_codex(seen_ids: u8[>..]&, first: bool&, out: u8[>..]&, project: const u8
     walk_codex(config::join_path(root[..], "archived_sessions"), seen_ids, first, out, project, emitted, scanned);
 }
 
-fn list_into(seen_ids: u8[>..]&, first: bool&, out: u8[>..]&, project: const u8[:]) {
-    list_claude(seen_ids, first, out, project);
-    list_codex(seen_ids, first, out, project);
+fn list_into(seen_ids: u8[>..]&, first: bool&, out: u8[>..]&, project: const u8[:],
+             include_claude: bool = true, include_codex: bool = true) {
+    if include_claude { list_claude(seen_ids, first, out, project); }
+    if include_codex { list_codex(seen_ids, first, out, project); }
 }
 
 fn exists(agent: const u8[:], native: const u8[:]) -> bool {
