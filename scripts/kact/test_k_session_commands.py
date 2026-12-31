@@ -1,0 +1,57 @@
+"""Check session commands over real stdio against an isolated local provider."""
+import os
+from pathlib import Path
+import tempfile
+import threading
+import unittest
+
+import replay
+from session_contracts import Peer
+from toolchain import EXE
+
+
+@unittest.skipUnless(os.environ.get("ASTER_K_PAIR"), "requires the K pair")
+class SessionCommands(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix="Aster commands ")
+        self.addCleanup(tmp.cleanup)
+        model = self.model = replay.ThreadingHTTPServer(("127.0.0.1", 0), replay.Model)
+        model.requests = []
+        self.addCleanup(model.server_close)
+        threading.Thread(target=model.serve_forever, daemon=True).start()
+        self.addCleanup(model.shutdown)
+        binary = Path(os.environ["ASTER_K_PAIR"]).resolve() / ("aster-acp" + EXE)
+        acl = ('default_model="mock/base"\nproviders "mock" { api_key="synthetic" '
+               f'base_url="http://127.0.0.1:{model.server_port}/v1" '
+               'models "base" {} models "alt" { limit = { context = 0 } } }\n'
+               'memory { llm_extraction=false }\n')
+        self.peer = self.enterContext(Peer(binary, Path(tmp.name).resolve(), acl=acl))
+        self.sid = self.peer.rpc("session/new", dict(cwd=str(self.peer.workspace), mcpServers=[]))["result"]["sessionId"]
+
+    def prompt(self, text):
+        updates = []
+        packet = self.peer.rpc("session/prompt", dict(sessionId=self.sid, prompt=[dict(type="text", text=text)]),
+                               notifications=updates)
+        if "error" in packet:
+            return packet["error"]
+        self.assertEqual(packet["result"]["stopReason"], "end_turn")
+        return "".join(p["params"]["update"]["content"]["text"] for p in updates
+                       if p.get("params", {}).get("update", {}).get("sessionUpdate") == "agent_message_chunk")
+
+    def test_switch_and_invalid_id(self):
+        self.assertIn("mock/alt", self.prompt("/model mock/alt"))
+        error = self.prompt("/model mock/missing")
+        self.assertEqual(error["code"], -32602)
+        self.assertEqual(error["data"], "unknown model id: mock/missing")
+        self.assertIn("mock/alt", self.prompt("/model"))
+        self.assertEqual(self.model.requests, [])
+        self.prompt("hello")
+        self.assertEqual([req["model"] for req in self.model.requests], ["alt"])
+
+    def test_help_and_clear(self):
+        help_text = self.prompt("/help")
+        self.assertIn("/model [provider/model] - Show or switch the current model", help_text)
+        self.assertIn("/compact - Manually trigger context compaction", help_text)
+        self.assertIn("/clear - Clear model context and keep saved chat history", help_text)
+        self.assertIn("Saved chat history is retained", self.prompt("/clear"))
+        self.assertEqual(self.model.requests, [])

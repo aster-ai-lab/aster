@@ -217,6 +217,25 @@ fn client_response(server: Server&, root: json::Node?, line: const u8[:]) {
     }
 }
 
+fn select_model(server: Server&, cat: const config::Catalog&, index: i64, id: const u8[:],
+                model_id: const u8[:], meta: json::Node?) -> bool {
+    let s: Session& = server.sessions[index];
+    let selected = config::lookup(cat, model_id);
+    if selected < 0 { invalid(id, str("unknown model id: ", model_id)); return false; }
+    let issue = config::window_error(cat.models[selected]);
+    if issue.len > 0 { failure(id, -32603, "Internal error", issue); return false; }
+    let err = config::switch_effort(s.effort, meta, cat.models[selected].control, model_id);
+    if err.len > 0 { invalid(id, err); return false; }
+    s.model = selected;
+    server.switched_model = selected;
+    server.effort = s.effort;
+    server.catalog_owner = index;
+    server.client.refresh = true;
+    notify("_aster/session/tooling/update", commands::tooling(s.id, s.mode, "", offers(server, s), s.host));
+    if !server.client.model_discovery { notify("_aster/models/update", config::state(cat, selected, s.effort)); }
+    return true;
+}
+
 fn session_method(server: Server&, cat: const config::Catalog&, index: i64, id: const u8[:], method: const u8[:], params: json::Node?) {
     let s: Session& = server.sessions[index];
     if method == "session/set_mode" || method == "_aster/permission_posture" {
@@ -254,20 +273,8 @@ fn session_method(server: Server&, cat: const config::Catalog&, index: i64, id: 
         let _, ok = json::as_string(json::member(params, "value"));
         if option && !ok { invalid(id, "model config option takes a model id"); return; }
         let model_id = value::text(params, if option { "value" } else { "modelId" });
-        let selected = config::lookup(cat, model_id);
-        if selected < 0 { invalid(id, str("unknown model id: ", model_id)); return; }
-        let issue = config::window_error(cat.models[selected]);
-        if issue.len > 0 { failure(id, -32603, "Internal error", issue); return; }
-        let err = config::switch_effort(s.effort, json::member(params, "_meta"), cat.models[selected].control, model_id);
-        if err.len > 0 { invalid(id, err); return; }
-        s.model = selected;
-        server.switched_model = selected;
-        server.effort = s.effort;
-        server.catalog_owner = index;
-        server.client.refresh = true;
-        notify("_aster/session/tooling/update", commands::tooling(s.id, s.mode, "", offers(server, s), s.host));
-        if !server.client.model_discovery { notify("_aster/models/update", config::state(cat, selected, s.effort)); }
-        if option { send_result(id, str("{\"configOptions\":", config_options(cat, selected)[..], "}")); }
+        if !select_model(server, cat, index, id, model_id, json::member(params, "_meta")) { return; }
+        if option { send_result(id, str("{\"configOptions\":", config_options(cat, s.model)[..], "}")); }
         else {
             let token = if s.effort.len == 0 { "default" } else { s.effort[..] };
             send_result(id, str("{\"_meta\":{\"reasoningEffort\":", value::quoted(token)[..], "}}"));

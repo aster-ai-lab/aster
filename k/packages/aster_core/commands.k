@@ -18,7 +18,7 @@ fn global() -> u8[>..] {
 
 fn session(loops: bool = false, flows: bool = false, media: bool = false) -> u8[>..] {
     return str("[",
-        """{"name":"clear","description":"Clear conversation history","input":null},""",
+        """{"name":"clear","description":"Clear model context and keep saved chat history","input":null},""",
         """{"name":"compact","description":"Manually trigger context compaction","input":null},""",
         """{"name":"cost","description":"Show token usage and estimated cost","input":null},""",
         DREAM, ",", FLUSH, ",", GOAL, ",",
@@ -32,6 +32,31 @@ fn session(loops: bool = false, flows: bool = false, media: bool = false) -> u8[
         """{"name":"model","description":"Show or switch the current model","input":{"hint":"/model [provider/model]"}},""",
         TASKS, ",",
         """{"name":"tools","description":"List registered tools","input":null}]""");
+}
+
+fn help(loops: bool = false, flows: bool = false, media: bool = false) -> u8[>..] {
+    let catalog = session(loops, flows, media);
+    var nodes: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let entries, err = json::parse(catalog, nodes, decoded);
+    if err.len != 0 { return str(""); }
+    guard entries else { return str(""); }
+    var out = str("Available commands:");
+    json::each(entries) { entry =>
+        let name = value::text(entry, "name");
+        let description = value::text(entry, "description");
+        let hint = value::text(json::member(entry, "input"), "hint");
+        if name.len == 0 || description.len == 0 { return str(""); }
+        let prefix = str("/", name);
+        if hint.len > 0 && starts_with(hint, prefix[..]) {
+            format(out, "\n  ", hint, " - ", description);
+        } else if hint.len > 0 {
+            format(out, "\n  /", name, " ", hint, " - ", description);
+        } else {
+            format(out, "\n  /", name, " - ", description);
+        }
+    }
+    return out;
 }
 
 // Only the first token determines whether a prompt is a slash command.

@@ -91,7 +91,7 @@ fn local_command(server: Server&, index: i64, cat: const config::Catalog&, id: c
     let s: Session& = server.sessions[index];
     let command, arg = commands::parts(text);
     if !commands::local(command) || command == "/goal" { return false; }
-    if command == "/help" { reply_local(s, id, "Use /help to see available commands."); }
+    if command == "/help" { reply_local(s, id, commands::help(s.session_loops, s.session_workflows, s.generation)); }
     else if command == "/tools" { reply_local(s, id, commands::listing(commands::tools_list(s.mode, remote, s.host), false)); }
     else if arg.len == 0 && (command == "/flush" || command == "/dream") {
         // Retention commits each extraction independently. Never acknowledge a
@@ -141,10 +141,11 @@ fn local_command(server: Server&, index: i64, cat: const config::Catalog&, id: c
         reply_local(s, id, str("Messages: ", s.messages, "\nTokens:   ", s.usage.input + s.usage.output,
             "\nSession:  ", followup::prefix(s.id, 8)));
     } else if command == "/model" {
-        // The authenticated set-model RPC owns the transition. Command output
-        // by itself cannot give an unknown provider access to this session.
         if arg.len == 0 { reply_local(s, id, str("Current model: ", config::model_id(cat, s.model)[..])); }
-        else if contains(arg, '/') { reply_local(s, id, str("Switching model to: ", arg)); }
+        else if contains(arg, '/') {
+            if !select_model(server, cat, index, id, arg, null) { return true; }
+            reply_local(s, id, str("Current model: ", config::model_id(cat, s.model)[..]));
+        }
         else { reply_local(s, id, "Usage: /model provider/model (e.g., /model anthropic/claude-sonnet-4-20250514)"); }
     } else if command == "/clear" {
         var journal = effects::Journal { .. };
@@ -163,7 +164,7 @@ fn local_command(server: Server&, index: i64, cat: const config::Catalog&, id: c
         s.turns = 0;
         s.used = 0;
         s.measured_context = false;
-        reply_local(s, id, str("Cleared ", cleared, " messages."));
+        reply_local(s, id, str("Cleared ", cleared, " messages from model context. Saved chat history is retained."));
     } else if command == "/mcp" {
         reply_local(s, id, commands::listing(commands::tools_list(s.mode, remote, s.host), true));
     }

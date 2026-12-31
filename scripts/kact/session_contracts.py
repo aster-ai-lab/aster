@@ -84,7 +84,7 @@ class Peer:
     def __exit__(self, *_):
         self.close()
 
-    def rpc(self, method, params):
+    def rpc(self, method, params, *, notifications=None):
         self.request += 1
         data = dict(jsonrpc="2.0", method=method, id=self.request, params=params)
         self.proc.stdin.write(json.dumps(data, ensure_ascii=False).encode("utf8") + b"\n")
@@ -94,6 +94,8 @@ class Peer:
             if response is None:
                 raise EOFError(method)
             if "method" in response and "id" not in response:
+                if notifications is not None:
+                    notifications.append(response)
                 continue
             assert response.get("id") == self.request, response.get("id")
             return response

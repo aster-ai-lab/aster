@@ -213,7 +213,10 @@ fn read_limits(input: acl::Scanner&, model: Model&) -> bool {
         if !acl::scalar(input, false, text) { return false; }
         if key.raw != "context" && key.raw != "output" { continue; }
         let n, ok = parse_int(text);
-        if !ok || n < 1 { return false; }
+        if !ok || n < 0 { return false; }
+        // Historical Desktop configs and UI defaults serialize an unspecified
+        // window as 0. Keep negative values fail-closed.
+        if n == 0 { continue; }
         if key.raw == "context" { model.context = n; } else { model.max_output = n; }
     }
 }
