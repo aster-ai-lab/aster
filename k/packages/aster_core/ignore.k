@@ -27,7 +27,21 @@ struct Directory {
     ignore_len: i64 = 0,
 }
 
+struct Source {
+    offset: i64,
+    length: i64,
+    size: i64,
+    modified: i64,
+    nanos: u64,
+    version: u64[6],
+    versioned: bool,
+    reuse: bool = false,
+    skipped: bool = false,
+}
+
 root struct Scanner {
+    sources: Source[>..],
+    total: i64 = 0,
     paths: u8[>..],
     rules: u8[>..],
     dirs: Directory[>..],

@@ -40,7 +40,16 @@ struct Chunk {
     identity: u8[71],
 }
 
+struct IndexedSource {
+    first: i64,
+    count: i64,
+    version: u64[6],
+}
+
 root struct Index {
+    sources: IndexedSource[>..],
+    reads: i64 = 0,
+    omitted: i64 = 0,
     chunks: Chunk[>..],
     paths: u8[>..],
     texts: u8[>..],
@@ -106,7 +115,7 @@ fn excluded(name: const u8[:]) -> bool {
 // Keep generated toolchains out of the retrieval corpus while retaining
 // ordinary files placed beside them in a workspace-owned staging directory.
 fn generated_subtree(rel: const u8[:]) -> bool {
-    for root in [".work/go", ".work/lean", ".work/zig", ".work/rust", ".lake/packages", ".lake/build"] {
+    for root in [".work/go", ".work/lean", ".work/zig", ".work/rust", ".lake"] {
         if rel == root || (rel.len > root.len && starts_with(rel, root) && rel[root.len] == '/') { return true; }
     }
     return false;
@@ -137,6 +146,7 @@ fn read_source(root: const u8[:], rel: const u8[:], out: u8[>..]&) -> bool {
 }
 
 fn reset(idx: Index&) {
+    idx.sources.clear();
     idx.chunks.clear();
     idx.paths.clear();
     idx.texts.clear();
@@ -152,6 +162,10 @@ fn add_chunk(idx: Index&, file: const u8[:], data: const u8[:], start: i64, end:
     let slice = data[start..end];
     let tokens = avec::tokenize(slice);
     if tokens.len == 0 && !keep_empty { return; }
+    if idx.terms.len + tokens.len > 134217728 || idx.paths.len + file.len > 16777216 {
+        idx.partial = true;
+        return;
+    }
     var words = 1;
     for c in tokens { if c == ' ' { words++; } }
     var d: u8[71] = [0; 71];
@@ -213,9 +227,8 @@ fn scan(idx: Index&, root: const u8[:], walker: Scanner&, n: i64) {
         walker.dirs[n].ignore_len = local.len;
         walker.rules.append(local[..]);
     }
-    var bytes: u8[>..] = [];
     for entry in entries {
-        if idx.scanned >= 100000 || idx.chunks.len >= 100000 || idx.texts.len >= 67108864 || idx.terms.len >= 134217728 {
+        if idx.scanned >= 100000 {
             idx.partial = true;
             break;
         }
@@ -243,20 +256,132 @@ fn scan(idx: Index&, root: const u8[:], walker: Scanner&, n: i64) {
         }
         else {
             idx.scanned++;
-            bytes.clear();
-            if read_source(root, rel, bytes) { add_file(idx, rel, bytes); }
+            if walker.paths.len + rel.len > 16777216 { idx.partial = true; continue; }
+            let path = config::join_path(root, rel);
+            let info, ok = os::lstat(path);
+            if !ok || info.kind != 1 || info.size < 1 || info.size > 524288 { continue; }
+            var stamp: u64[6] = [0; 6];
+            let valid = filelock::node_stamp(path, info.size, info.mtime, stamp);
+            walker.sources.push(Source { offset: walker.paths.len, length: rel.len, size: info.size,
+                modified: info.mtime, nanos: filelock::mtime_nanos(stamp), version: stamp, versioned: valid, .. });
+            walker.paths.append(rel[..]);
+            walker.total += info.size;
         }
     }
 }
 
+// Compact forward in the existing buffers. A refresh must not allocate a second corpus.
+fn retain(idx: Index&, keep: const bool[:]) {
+    var chunks = 0;
+    var paths = 0;
+    var texts = 0;
+    var terms = 0;
+    idx.words = 0;
+    idx.files = 0;
+    for n in idx.sources.len {
+        if !keep[n] { continue; }
+        let source = idx.sources[n];
+        idx.sources[idx.files] = IndexedSource { first: chunks, count: source.count, version: source.version };
+        idx.files++;
+        for i in source.first..source.first + source.count {
+            var c = idx.chunks[i];
+            if c.path_at != paths { for j in c.path_len { idx.paths[paths+j] = idx.paths[c.path_at+j]; } }
+            if c.text_at != texts { for j in c.size { idx.texts[texts+j] = idx.texts[c.text_at+j]; } }
+            if c.terms_at != terms { for j in c.terms_len { idx.terms[terms+j] = idx.terms[c.terms_at+j]; } }
+            c.path_at = paths;
+            c.text_at = texts;
+            c.terms_at = terms;
+            paths += c.path_len;
+            texts += c.size;
+            terms += c.terms_len;
+            idx.words += c.words;
+            idx.chunks[chunks] = c;
+            chunks++;
+        }
+    }
+    while idx.sources.len > idx.files { idx.sources.pop(); }
+    while idx.chunks.len > chunks { idx.chunks.pop(); }
+    idx.paths.resize(paths, 0);
+    idx.texts.resize(texts, 0);
+    idx.terms.resize(terms, 0);
+}
+
+fn select_sources(idx: Index&, walker: Scanner&, reuse: bool) {
+    if walker.total > 67108864 {
+        sort(walker.sources[..]) { a,b =>
+            a.modified > b.modified || (a.modified == b.modified &&
+                (a.nanos > b.nanos || (a.nanos == b.nanos && a.offset < b.offset)))
+        }
+    }
+    var order: i64[>..] = [];
+    var keep: bool[>..] = [];
+    keep.resize(idx.sources.len, false);
+    if reuse {
+        for i in idx.sources.len { order.push(i); }
+        sort(order[..]) { a,b =>
+            compare(filename(idx, idx.chunks[idx.sources[a].first]), filename(idx, idx.chunks[idx.sources[b].first])) < 0
+        }
+    }
+    var available = 67108864;
+    for i in walker.sources.len {
+        let file = walker.sources[i];
+        if file.size > available {
+            walker.sources[i].skipped = true;
+            idx.omitted++;
+            idx.partial = true;
+            continue;
+        }
+        available -= file.size;
+        if !file.versioned || order.len == 0 { continue; }
+        let rel = walker.paths[file.offset..file.offset + file.length];
+        var lo = 0;
+        var hi = order.len;
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            let old = idx.sources[order[mid]];
+            let cmp = compare(filename(idx, idx.chunks[old.first]), rel);
+            if cmp == 0 {
+                if old.version[..] == file.version[..] {
+                    keep[order[mid]] = true;
+                    walker.sources[i].reuse = true;
+                }
+                break;
+            }
+            if cmp < 0 { lo = mid + 1; } else { hi = mid; }
+        }
+    }
+    retain(idx, keep);
+}
+
 fn capture(idx: Index&, root: const u8[:], wiki_only: bool = false) -> u8[71] {
-    reset(idx);
+    let reuse = idx.omitted > 0 && root == idx.owner[..] && !wiki_only;
+    if !reuse { reset(idx); }
+    idx.reads = 0;
+    idx.scanned = 0;
+    idx.omitted = 0;
+    idx.partial = false;
+    idx.durable = false;
     var walker = Scanner { wiki_only: wiki_only, .. };
     walker.dirs.push(Directory { offset: 0, length: 0, depth: 0, parent: -1, .. });
     var n = 0;
     while n < walker.dirs.len {
         scan(idx, root, walker, n);
         n++;
+    }
+    select_sources(idx, walker, reuse);
+    var bytes: u8[>..] = [];
+    for file in walker.sources {
+        if file.skipped || file.reuse { continue; }
+        if idx.chunks.len >= 100000 || idx.terms.len >= 134217728 { idx.partial = true; break; }
+        let rel = walker.paths[file.offset..file.offset + file.length];
+        bytes.clear();
+        idx.reads++;
+        if !read_source(root, rel, bytes) { continue; }
+        let first = idx.chunks.len;
+        add_file(idx, rel, bytes);
+        if idx.chunks.len > first {
+            idx.sources.push(IndexedSource { first: first, count: idx.chunks.len - first, version: file.version });
+        }
     }
     var ids: u8[>..] = [];
     for chunk in idx.chunks { ids.append(chunk.identity[..]); }
@@ -426,6 +551,9 @@ fn refresh_catalog(idx: Index&, root: const u8[:], location: const u8[:], trace:
     let began = clock_ns();
     let hash = capture(idx, root);
     phases::finish(trace, "catalog_build_compute", began, session, "", str("files=", idx.files, " chunks=", idx.chunks.len));
+    // Recheck partial membership on every query. Reuse vectors only when
+    // the ordered chunk identities still match and no durable catalog exists.
+    if !prev && idx.partial && root == idx.owner[..] && hash[..] == idx.fingerprint[..] { return; }
     let base = if location.len > 0 { str(location) } else { config::join_path(root, ".aster/index") };
     // A skipped subtree may leave every visible chunk unchanged.
     if prev && policy::index_complete(idx.partial, idx.chunks.len) && root == idx.owner[..] &&
@@ -456,9 +584,6 @@ fn refresh(idx: Index&, root: const u8[:], model: const embedding::Model&, locat
         }
     }
     if scan {
-        // A partial in-memory catalog remains explicitly incomplete, but it
-        // still gets a short reuse window. Rebuilding it for every query can
-        // reread the same budget-exhausted corpus during change-stream lag.
         idx.valid_until = clock_ns() + 2000000000;
     }
 }
@@ -690,6 +815,8 @@ fn search(idx: Index&, model: const embedding::Model&, enabled: bool, job: const
         "\",\"catalog_revision\":", idx.revision, ",\"source_revision\":", idx.revision,
         ",\"semantic_status\":{\"phase\":\"", phase, "\",\"model\":", provider, ",\"indexedFiles\":", if ready { idx.files } else { 0 },
         ",\"coverageBps\":", if ready && idx.files > 0 && !idx.partial { 10000 } else { 0 }, ",\"totalFiles\":", idx.files,
+        ",\"scannedFiles\":", idx.scanned,
+        ",\"readFiles\":", idx.reads, ",\"omittedFiles\":", idx.omitted, ",\"textBudgetBytes\":67108864",
         "},\"channels\":[", channels[..], "],\"truncated\":", idx.partial || count < fused.len, ",\"source_anchors\":[", anchors[..],
         "],\"results\":[", rows[..], "],\"returned_results\":", count, "}");
 }

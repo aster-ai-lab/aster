@@ -86,3 +86,22 @@ fn test_scan_excludes_extracted_toolchains_but_keeps_live_task_files() {
     assert(retrieval::filename(idx, idx.chunks[0]) == "task.k");
     assert(retrieval::filename(idx, idx.chunks[1]) == ".work/active.k");
 }
+
+fn test_text_budget_skips_current_entry_and_continues_directory_walk() {
+    var dir: u8[>..] = [];
+    assert(os::create_temp_dir("aster-scan-budget-", dir));
+    defer os::remove_dir_all(dir);
+    assert(write_file(config::join_path(dir, "00-large.txt"), "large entry"));
+    assert(write_file(config::join_path(dir, "99-active.k"), "active entry"));
+
+    var idx = retrieval::Index { .. };
+    idx.texts.resize(67108864, 'x');
+    assert(idx.texts.len == 67108864);
+    idx.partial = true;
+    var walker = retrieval::Scanner { .. };
+    walker.dirs.push(retrieval::Directory { offset: 0, length: 0, depth: 0, parent: -1, .. });
+    retrieval::scan(idx, dir, walker, 0);
+    assert(idx.partial);
+    assert(idx.scanned == 2);
+    assert(idx.chunks.len == 0);
+}
