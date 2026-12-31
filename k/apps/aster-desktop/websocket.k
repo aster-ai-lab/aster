@@ -23,6 +23,7 @@ import .http;
 import .data;
 import .acp_runtime;
 import .harnesses;
+import .connections;
 import .history;
 import .claude_runtime;
 import .codex_runtime;
@@ -76,6 +77,7 @@ struct LiveThread {
     cmd_ch: channel::ByteChannel = channel::ByteChannel { id: 0 },
     worker_thread: i64 = 0,
     acp_alive: bool = false,
+    release_after_turn: bool = false,
     last_error: bool = false,
     archived: bool = false,
     pinned: bool = false,
@@ -169,6 +171,15 @@ fn invalidate_standby(hub: Hub&, workspace: const u8[:], state: const u8[:], pro
         hub.standby_thread = 0;
     }
     spawn_standby(hub, workspace, state, product);
+}
+
+fn release_workers(hub: Hub&, agents: json::Node?, all: bool, only: const u8[:] = "") {
+    for i in MAX_THREADS {
+        let agent = hub.threads[i].agent_id[..];
+        if !hub.threads[i].acp_alive || (!all && agent != only && !json::member(agents, agent)) { continue; }
+        if hub.threads[i].turn_state == 0 { channel::close(hub.threads[i].cmd_ch); }
+        else { hub.threads[i].release_after_turn = true; }
+    }
 }
 
 fn poll_standby(hub: Hub&) {
@@ -322,7 +333,7 @@ fn reply_unsupported(sock: i64, id: const u8[:], method: const u8[:]) {
 }
 
 fn unsupported_rpc(method: const u8[:]) -> bool {
-    return method == "providers" || method == "market" ||
+    return method == "market" ||
         method == "agents.mentions" || method == "projects.archiveThreads" ||
         method == "threads.updateQueue" || method == "threads.cancelQueued" ||
         method == "threads.rollback" || method == "threads.rewindFiles" ||
@@ -868,7 +879,7 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
         let req_cwd = value::text(params, "cwd");
         let base = if req_cwd.len > 0 { req_cwd } else { workspace };
         var out: u8[>..] = [];
-        let issue = desktopdata::agent_options(base, product, out);
+        let issue = desktopdata::agent_options(base, state, product, out);
         if issue.len > 0 {
             reply_rpc_error(sock, id[..], "invalid_config", issue[..]);
             return;
@@ -1007,19 +1018,19 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
         var worker: i64 = 0;
         var acp_started = false;
         var quick_state: u8[>..] = [];
-        desktopdata::quick_chat_root(state, quick_state);
+        desktopacp::quick_chat_root(state, quick_state);
         let runtime_state = if agent_id == "aster" { quick_state[..] } else { state };
         if has_acp && agent_id == "aster" {
             let mode_val = if mode.len > 0 { str(mode) } else { str("yolo") };
             let claimed = claim_standby(hub, slot, base, native_id[..], true, model, mode_val[..], blocks[..], false, false,
-                workspace, runtime_state, product, cmd_ch, ready_ch, worker);
+                workspace, state, product, cmd_ch, ready_ch, worker);
             if !claimed {
                 cmd_ch = channel::open_bytes(32, 1048576);
                 let launch = desktopacp::Launch {
                     slot: slot,
                     agent_id: agent_id,
                     cwd: base,
-                    state: runtime_state,
+                    state: state,
                     session_id: native_id[..],
                     new_session: true,
                     model: model,
@@ -1127,7 +1138,7 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
             else { str(workspace) };
         var opts_wrap: u8[>..] = [];
         if open_agent == "aster" {
-            desktopdata::agent_options(base[..], product, opts_wrap,
+            desktopdata::agent_options(base[..], state, product, opts_wrap,
                 if lidx >= 0 { hub.threads[lidx].mode[..] } else { "yolo" });
         } else { opts_wrap.append("{\"options\":[],\"commands\":[]}"); }
         var onodes: json::Node[>..] = [];
@@ -1268,11 +1279,8 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
                 }
                 let tmodel = if lidx >= 0 { str(hub.threads[lidx].model[..]) } else { str("") };
                 let tmode = if lidx >= 0 { str(hub.threads[lidx].mode[..]) } else { str("yolo") };
-                var requested_state: u8[>..] = [];
-                desktopdata::quick_chat_root(state, requested_state);
-                let runtime_state = if requested_agent == "aster" { requested_state[..] } else { state };
                 let claimed = requested_agent == "aster" && claim_standby(hub, slot, base[..], native, false, tmodel[..], tmode[..], blocks[..], false, true,
-                    workspace, runtime_state, product, cmd_ch, ready_ch, worker);
+                    workspace, state, product, cmd_ch, ready_ch, worker);
                 if !claimed && requested_agent == "aster" {
                     cmd_ch = channel::open_bytes(32, 1048576);
                     ready_ch = channel::open_bytes(1, 512);
@@ -1280,7 +1288,7 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
                         slot: slot,
                         agent_id: requested_agent,
                         cwd: base[..],
-                        state: copy(requested_state),
+                        state: state,
                         session_id: native,
                         new_session: false,
                         model: tmodel[..],
@@ -1294,17 +1302,17 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
                 }
                 if !claimed && requested_agent == "claude" {
                     cmd_ch = channel::open_bytes(32, 1048576);
-                    let launch = desktopclaude::Launch { slot: slot, cwd: base[..], state: runtime_state, session_id: native, model: tmodel[..], mode: tmode[..], prompt: text[..], resume: desktophistory::exists("claude", native), cmd_ch: cmd_ch, ready_ch: ready_ch };
+                    let launch = desktopclaude::Launch { slot: slot, cwd: base[..], state: state, session_id: native, model: tmodel[..], mode: tmode[..], prompt: text[..], resume: desktophistory::exists("claude", native), cmd_ch: cmd_ch, ready_ch: ready_ch };
                     worker = thread_spawn(desktopclaude::session_worker, copy(launch));
                 }
                 if !claimed && requested_agent == "codex" {
                     cmd_ch = channel::open_bytes(32, 1048576);
-                    let launch = desktopcodex::Launch { slot: slot, cwd: base[..], state: runtime_state, session_id: native, model: tmodel[..], mode: tmode[..], prompt: text[..], cmd_ch: cmd_ch, ready_ch: ready_ch };
+                    let launch = desktopcodex::Launch { slot: slot, cwd: base[..], state: state, session_id: native, model: tmodel[..], mode: tmode[..], prompt: text[..], cmd_ch: cmd_ch, ready_ch: ready_ch };
                     worker = thread_spawn(desktopcodex::session_worker, copy(launch));
                 }
                 if !claimed && requested_agent != "aster" && requested_agent != "claude" && requested_agent != "codex" {
                     cmd_ch = channel::open_bytes(32, 1048576);
-                    let launch = desktopacp::Launch { slot: slot, agent_id: requested_agent, cwd: base[..], state: runtime_state, session_id: native, new_session: false, model: tmodel[..], mode: tmode[..], prompt: blocks[..], product: product, cmd_ch: cmd_ch, ready_ch: ready_ch };
+                    let launch = desktopacp::Launch { slot: slot, agent_id: requested_agent, cwd: base[..], state: state, session_id: native, new_session: false, model: tmodel[..], mode: tmode[..], prompt: blocks[..], product: product, cmd_ch: cmd_ch, ready_ch: ready_ch };
                     worker = thread_spawn(desktopacp::session_worker, copy(launch));
                 }
                 var rbuf: u8[>..] = [];
@@ -1464,7 +1472,7 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
             }
         }
         var opts_wrap: u8[>..] = [];
-        desktopdata::agent_options(if lidx >= 0 { hub.threads[lidx].cwd[..] } else { workspace }, product, opts_wrap,
+        desktopdata::agent_options(if lidx >= 0 { hub.threads[lidx].cwd[..] } else { workspace }, state, product, opts_wrap,
             if lidx >= 0 { hub.threads[lidx].mode[..] } else { "yolo" });
         send_text(sock, str("{\"id\":", id[..], ",\"result\":", opts_wrap[..], "}"));
         return;
@@ -1649,7 +1657,7 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
         let lidx = find_live(hub, tid);
         let base = if lidx >= 0 { hub.threads[lidx].cwd[..] } else { workspace };
         var runtime_state: u8[>..] = [];
-        desktopdata::quick_chat_root(state, runtime_state);
+        desktopacp::quick_chat_root(state, runtime_state);
         var resumable = if lidx >= 0 && hub.threads[lidx].turn_state != 0 {
             false
         } else {
@@ -1665,7 +1673,7 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
                     let launch = desktopacp::Launch {
                         slot: slot,
                         cwd: base,
-                        state: copy(runtime_state),
+                        state: state,
                         session_id: native,
                         new_session: false,
                         model: if lidx >= 0 { hub.threads[lidx].model[..] } else { "" },
@@ -1729,7 +1737,7 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
         let lidx = find_live(hub, tid);
         let base = if lidx >= 0 { hub.threads[lidx].cwd[..] } else { workspace };
         var runtime_state: u8[>..] = [];
-        desktopdata::quick_chat_root(state, runtime_state);
+        desktopacp::quick_chat_root(state, runtime_state);
         if (lidx >= 0 && hub.threads[lidx].turn_state != 0) || !desktopdata::interrupted_turn_resumable(native, base, runtime_state) {
             send_text(sock, str("{\"id\":", id[..], ",\"result\":false}"));
             return;
@@ -1764,7 +1772,7 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
         let launch = desktopacp::Launch {
             slot: slot,
             cwd: base,
-            state: copy(runtime_state),
+            state: state,
             session_id: native,
             new_session: false,
             model: if lidx >= 0 { hub.threads[lidx].model[..] } else { "" },
@@ -1932,6 +1940,28 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
         } else {
             reply_rpc_error(sock, id[..], "bad_request", "Unable to open the requested workspace target");
         }
+        return;
+    }
+    if method == "providers" {
+        if hub.clients[cidx].lan {
+            reply_rpc_error(sock, id[..], "forbidden", "Provider management requires a local client");
+            return;
+        }
+        var out: u8[>..] = [];
+        let err = desktopconnections::change(state, params, out);
+        if err.len > 0 {
+            let message = if err == "credential_store" { "System credential store unavailable or connection changed" }
+                else if err == "missing_provider_env" { "The provider environment variable is missing" }
+                else if err == "internal" { "Provider settings unavailable" }
+                else { "Invalid provider" };
+            reply_rpc_error(sock, id[..], err, message);
+            return;
+        }
+        if value::text(params, "action") != "list" {
+            release_workers(hub, params, false, "aster");
+            invalidate_standby(hub, workspace, state, product);
+        }
+        send_text(sock, str("{\"id\":", id[..], ",\"result\":", out[..], "}"));
         return;
     }
     if method == "providers.native" {
@@ -2535,6 +2565,7 @@ fn handle_acp_event(hub: Hub&, ev: const desktopev::HostEvent&, state: const u8[
         return;
     }
     if ev.kind == desktopev::ACP_TURN_DONE {
+        if hub.threads[slot].release_after_turn { channel::close(hub.threads[slot].cmd_ch); }
         finalize_streaming_items(hub, slot);
         let next_st = desktop_policy::turn_next(hub.threads[slot].turn_state, 4);
         if next_st >= 0 { hub.threads[slot].turn_state = next_st; } else { hub.threads[slot].turn_state = 0; }
@@ -2570,6 +2601,7 @@ fn handle_acp_event(hub: Hub&, ev: const desktopev::HostEvent&, state: const u8[
     }
     if ev.kind == desktopev::ACP_EXITED {
         hub.threads[slot].acp_alive = false;
+        hub.threads[slot].release_after_turn = false;
         if hub.threads[slot].worker_thread != 0 {
             thread_wait(hub.threads[slot].worker_thread);
             hub.threads[slot].worker_thread = 0;

@@ -17,6 +17,7 @@ import aster_core.store_files;
 import aster_core.value;
 import .events;
 import .harnesses;
+import .connections;
 import .computer;
 
 struct Launch {
@@ -81,11 +82,30 @@ fn find_acp_binary(out: u8[>..]&) -> bool {
     return false;
 }
 
-fn build_acp_env(state: const u8[:], env_out: u8[>..]&) {
+fn storage_config(state: const u8[:], quick: u8[>..]&) {
+    var raw: u8[>..] = [];
+    if !store::read_bounded(config::join_path(state, "desktop-storage.json"), 65536, raw) { return; }
+    var nodes: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let record, issue = json::parse(raw, nodes, decoded);
+    if issue.len != 0 { return; }
+    let configured_quick = value::text(record, "quickChats");
+    if configured_quick.len > 0 { quick.append(configured_quick); }
+}
+
+fn quick_chat_root(state: const u8[:], out: u8[>..]&) {
+    var quick: u8[>..] = [];
+    storage_config(state, quick);
+    out.clear();
+    if quick.len > 0 { out.append(quick[..]); } else { out.append(state); }
+}
+
+fn build_acp_env(state: const u8[:], env_out: u8[>..]&, storage: const u8[:] = "") {
     env_out.clear();
     let isolated = config::env_flag("ASTER_STRICT_ISOLATION");
-    if state.len > 0 && !contains(state, 0) {
-        format(env_out, "ASTER_HOME=", state, "\0");
+    let home = if storage.len > 0 { storage } else { state };
+    if home.len > 0 && !contains(home, 0) {
+        format(env_out, "ASTER_HOME=", home, "\0");
     }
     var explicit_cfg: u8[>..] = [];
     if env("ASTER_CONFIG", explicit_cfg) && explicit_cfg.len > 0 && !contains(explicit_cfg[..], 0) {
@@ -516,9 +536,12 @@ fn spawn_acp_peer(cwd: const u8[:], state: const u8[:], product: const u8[:], mo
         argv.append(towork_acl[..]);
         argv.push(0);
     }
-    argv.push(0);
     var env_block: u8[>..] = [];
-    build_acp_env(state, env_block);
+    var storage: u8[>..] = [];
+    quick_chat_root(state, storage);
+    build_acp_env(state, env_block, storage);
+    if !desktopconnections::prepare(state, argv, env_block) { return false; }
+    argv.push(0);
     return rpc::open(peer, argv[..], cwd, token, 3600000, false, env_block[..]);
 }
 

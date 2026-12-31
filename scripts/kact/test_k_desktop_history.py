@@ -67,7 +67,7 @@ class Model(replay.Model):
 
 @unittest.skipUnless(os.environ.get("ASTER_K_DESKTOP_HOST") and os.environ.get("ASTER_K_PAIR"),
                      "requires the K desktop host and pair")
-class DesktopHistory(unittest.TestCase):
+class DesktopHostCase(unittest.TestCase):
     @contextmanager
     def connected(self):
         with subprocess.Popen([os.environ["ASTER_K_DESKTOP_HOST"], "serve", "--port", "0"],
@@ -87,7 +87,7 @@ class DesktopHistory(unittest.TestCase):
                         header += chunk
                     self.assertIn(b"101 Switching Protocols", header)
                     self.rpc("app.hello", protocolVersion=1, clientName="history", session="test-history")
-                    yield
+                    yield proc
             finally:
                 proc.terminate()
                 try:
@@ -105,12 +105,13 @@ class DesktopHistory(unittest.TestCase):
         self.assertNotIn("error", reply)
         return reply["result"]
 
-    def send(self, text, tid=None):
+    def send(self, text, tid=None, *, model=None):
         content = [dict(type="text", text=text)]
         if tid:
             self.rpc("threads.send", threadId=tid, content=content)
         else:
-            tid = self.rpc("threads.start", agentId="aster", cwd=str(self.project), content=content)["thread"]["id"]
+            params = {"options": {"model": model}} if model else {}
+            tid = self.rpc("threads.start", agentId="aster", cwd=str(self.project), content=content, **params)["thread"]["id"]
         for _ in range(100):
             frame = self.stream.recv(2)
             self.assertEqual(len(frame), 2)
@@ -120,6 +121,8 @@ class DesktopHistory(unittest.TestCase):
                 return tid
         self.fail("missing completion")
 
+
+class DesktopHistory(DesktopHostCase):
     def check_history(self, tid, prompts):
         opened = self.rpc("threads.open", threadId=tid)
         self.assertEqual(opened["thread"]["cwd"], str(self.project))

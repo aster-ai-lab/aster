@@ -23,6 +23,7 @@ import aster_core.value;
 import .policy;
 import .acp_runtime;
 import .harnesses;
+import .connections;
 import .history;
 
 fn epoch_ms(item: json::Node?, key: const u8[:]) -> i64 {
@@ -112,7 +113,7 @@ fn locate_session_dir(state: const u8[:], cwd: const u8[:], native: const u8[:],
     dir.clear();
     if store::locate(state, cwd, native, dir) && dir.len > 0 { return true; }
     var quick_root: u8[>..] = [];
-    quick_chat_root(state, quick_root);
+    desktopacp::quick_chat_root(state, quick_root);
     if quick_root[..] != state && store::locate(quick_root[..], cwd, native, dir) && dir.len > 0 { return true; }
     dir.clear();
     let ws_state = config::join_path(cwd, ".aster");
@@ -250,7 +251,7 @@ fn append_listed_store(scan_state: const u8[:], cwd: const u8[:], state: const u
 fn list_threads_into(cwd: const u8[:], state: const u8[:], seen_ids: u8[>..]&, first: bool&, out: u8[>..]&) {
     append_listed_store(state, cwd, state, seen_ids, first, out);
     var quick_root: u8[>..] = [];
-    quick_chat_root(state, quick_root);
+    desktopacp::quick_chat_root(state, quick_root);
     if quick_root[..] != state {
         append_listed_store(quick_root[..], cwd, state, seen_ids, first, out);
     }
@@ -596,7 +597,7 @@ fn search_threads(cwd: const u8[:], state: const u8[:], query: const u8[:], out:
 }
 
 // Dynamic model & permission mode catalog loaded directly from K aster_core.config + accounts!
-fn agent_options(cwd: const u8[:], product: const u8[:], out: u8[>..]&, active_mode: const u8[:] = "yolo") -> u8[>..] {
+fn agent_options(cwd: const u8[:], state: const u8[:], product: const u8[:], out: u8[>..]&, active_mode: const u8[:] = "yolo") -> u8[>..] {
     var cat = config::Catalog { desktop: true, .. };
     if config::env_flag("ASTER_STRICT_ISOLATION") { config::enable_strict_isolation(cat); }
     var overlays: u8[][>..] = [];
@@ -604,6 +605,8 @@ fn agent_options(cwd: const u8[:], product: const u8[:], out: u8[>..]&, active_m
     if !env("ASTER_CONFIG", cfg_file) && product == "ToWork" {
         env("TOWORK_ACL", cfg_file);
     }
+    let overlay = desktopconnections::file(state);
+    if stat_kind(overlay, false) == 1 { overlays.push(overlay[..]); }
     config::load(cat, cwd, cfg_file[..], overlays);
     if cat.error.len > 0 {
         // Reading saved threads must remain possible without a usable catalogue.
@@ -798,27 +801,9 @@ fn prefs_set(state: const u8[:], params: json::Node?) -> bool {
 // Desktop-only folders are kept in a small host-owned record. The K host uses
 // the selected quick-chat folder for future storage operations while retaining
 // the main data directory as the authority for settings and agent state.
-fn storage_config(state: const u8[:], quick: u8[>..]&) {
-    var raw: u8[>..] = [];
-    if !store::read_bounded(config::join_path(state, "desktop-storage.json"), 65536, raw) { return; }
-    var nodes: json::Node[>..] = [];
-    var decoded: u8[>..] = [];
-    let record, issue = json::parse(raw, nodes, decoded);
-    if issue.len != 0 { return; }
-    let configured_quick = value::text(record, "quickChats");
-    if configured_quick.len > 0 { quick.append(configured_quick); }
-}
-
-fn quick_chat_root(state: const u8[:], out: u8[>..]&) {
-    var quick: u8[>..] = [];
-    storage_config(state, quick);
-    out.clear();
-    if quick.len > 0 { out.append(quick[..]); } else { out.append(state); }
-}
-
 fn storage_status(state: const u8[:], out: u8[>..]&) {
     var quick: u8[>..] = [];
-    storage_config(state, quick);
+    desktopacp::storage_config(state, quick);
     let quick_path = if quick.len > 0 { quick[..] } else { state };
     let quick_custom = quick.len > 0;
     format(out, "{\"data\":{\"path\":", value::quoted(state)[..],

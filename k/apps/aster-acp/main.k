@@ -210,6 +210,10 @@ fn main() {
     }
     let config_start = clock_ns();
     config::load(cat, server.workspace, config_path, overlays);
+    // These slots are only for initial ACL resolution. A tool must never inherit them.
+    if cat.desktop {
+        for n in 32 { unsetenv(str("ASTER_DESKTOP_KEY_", n)[..]); }
+    }
     phases::finish(server.trace, "config_load", config_start, "", "", str("success=", cat.error.len == 0));
     if list_mcp || trust_id.len > 0 {
         if (list_mcp && trust_id.len > 0) || cat.error.len > 0 || !mcp::cli(server.workspace, cat, trust_id) {
