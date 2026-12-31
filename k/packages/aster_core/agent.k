@@ -520,6 +520,7 @@ fn drive_inner(run: const Run&, log: effects::Journal&, history: u8[>..]&, total
     var retried_limit = false;
     var duplicate_tool: u8[..64] = "";
     var screen = desktop::State { .. };
+    let initial_tools = totals.tools;
     let limit = policy::turn_limit(run.max_turns, run.unattended);
     while policy::remaining_budget(limit, totals.calls) > 0 {
         if sync::cancel_token_is_canceled(run.cancel) { return "cancelled"; }
@@ -603,7 +604,8 @@ fn drive_inner(run: const Run&, log: effects::Journal&, history: u8[>..]&, total
                 if sync::cancel_token_is_canceled(run.cancel) { return "cancelled"; }
             }
             // Keep provider bodies out of both the transcript and the next model request.
-            if !run.unattended && totals.last_status >= 400 && totals.last_status <= 599 &&
+            // Preserve interruptedTurnResumable when tool calls already ran in this turn.
+            if !run.unattended && totals.tools == initial_tools && totals.last_status >= 400 && totals.last_status <= 599 &&
                 !effects::append(log, "model.failed", str("failure:", log.seq + 1), "",
                     str("{\"http_status\":", totals.last_status, "}")) {
                 error.clear();
