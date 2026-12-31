@@ -11,8 +11,46 @@ import unittest
 from urllib.parse import urlsplit
 
 import desktop_host
+import history_contracts as history
+from session_contracts import Peer
 import replay
 from toolchain import EXE
+
+
+def legacy_question_history(workspace, sid):
+    journal = history.facts_path(workspace, sid)
+    rows = [json.loads(line) for line in journal.read_text(encoding="utf-8").splitlines()]
+
+    raw = bytearray(journal.read_bytes())
+
+    def fact(kind, payload):
+        seq = len(rows) + 1
+        rows.append(dict(seq=seq, type=kind, key=f"legacy-{seq}", cause=None, payload=payload))
+        raw.extend(history.compact(rows[-1]) + b"\n")
+
+    messages = [f"prompt {i}" for i in range(118)]
+    for index, text in enumerate(messages):
+        fact("user.message", {"text": text})
+        if index == 60:
+            for cycle in (0, 1, 3):
+                if cycle == 3:
+                    fact("model.turn", {"kind": "question", "text": "Continue?"})
+                    fact("question.answered", {"text": "continue"})
+                call = {"id": f"ls-{cycle}", "name": "ls", "args": {"path": "."}}
+                fact("model.turn", {"kind": "tool", "call": call})
+                if cycle == 3:
+                    fact("tool.prepared", {"prepared": {
+                        "schema": "aster.code.tool-prepared.v1", "tool_name": "ls",
+                        "identity": {"turn": 61, "cycle": 3, "batch_index": 0, "tool_call_id": call["id"]},
+                        "original_args_digest": "sha256:" + "0" * 64,
+                        "effective_args_digest": "sha256:" + "0" * 64, "recovery": "replay_safe",
+                    }})
+                fact("tool.result", {"toolCallId": call["id"], "ok": True, "output": "done"})
+        fact("model.turn", {"kind": "text", "text": "reply"})
+        fact("turn.complete", {"terminal": "narrative", "log_cut": history.source_cut(rows),
+                               "log_byte_len": len(raw)})
+    journal.write_bytes(raw)
+    return messages
 
 
 class Model(replay.Model):
@@ -57,10 +95,13 @@ class DesktopHistory(unittest.TestCase):
                 except subprocess.TimeoutExpired:
                     proc.kill()
 
-    def rpc(self, method, **params):
+    def request(self, method, **params):
         self.seq += 1
         request = json.dumps(dict(method=method, id=self.seq, params=params)).encode()
-        reply = desktop_host.send_rpc(self.stream, b"abcd", self.seq, request)
+        return desktop_host.send_rpc(self.stream, b"abcd", self.seq, request)
+
+    def rpc(self, method, **params):
+        reply = self.request(method, **params)
         self.assertNotIn("error", reply)
         return reply["result"]
 
@@ -127,3 +168,43 @@ class DesktopHistory(unittest.TestCase):
                     self.check_history(tid, prompts + ["selected"])
             finally:
                 model.shutdown()
+
+    def test_legacy_question_history_and_read_only_recovery(self):
+        with tempfile.TemporaryDirectory(prefix="Legacy 历史 ") as tmp:
+            self.root = Path(tmp).resolve()
+            self.project = self.root / "workspace"
+            self.seq = 0
+            binary = Path(os.environ["ASTER_K_PAIR"]).resolve() / ("aster-acp" + EXE)
+            self.env = replay.test_environment(self.root, 9)
+            self.env.update(ASTER_DESKTOP_TOKEN="test-history", ASTER_DESKTOP_STATE=str(self.root / "state"),
+                            ASTER_ACP_BIN=str(binary))
+            params = dict(cwd=str(self.project), mcpServers=[])
+            with Peer(binary, self.root) as peer:
+                sid = peer.rpc("session/new", params)["result"]["sessionId"]
+            expected = legacy_question_history(self.project, sid)
+            journal = history.facts_path(self.project, sid)
+            with Peer(binary, self.root) as peer:
+                events = []
+                result = peer.rpc("session/load", dict(params, sessionId=sid), notifications=events)["result"]
+                self.assertNotIn("recoveryError", result.get("_meta", {}))
+                updates = [e["params"]["update"] for e in events if e.get("method") == "session/update"]
+                self.assertEqual([u["content"]["text"] for u in updates if u["sessionUpdate"] == "user_message_chunk"],
+                                 expected)
+            tid = "aster:" + sid
+            with self.connected():
+                self.rpc("projects.add", path=str(self.project))
+                for damaged in (False, True):
+                    if damaged:
+                        raw = journal.read_bytes()
+                        self.assertEqual(raw.count(b'"cycle":3'), 1)
+                        journal.write_bytes(raw.replace(b'"cycle":3', b'"cycle":4'))
+                    before = journal.read_bytes()
+                    opened = self.rpc("threads.open", threadId=tid)
+                    self.assertEqual(opened["thread"]["resumable"], not damaged)
+                    users = [x["content"][0]["text"] for x in opened["items"] if x["type"] == "user_message"]
+                    self.assertEqual(users, expected)
+                    if damaged:
+                        self.assertIn("read-only", opened["items"][-1]["text"])
+                        packet = self.request("threads.send", threadId=tid, content=[dict(type="text", text="stop")])
+                        self.assertIn("read-only", packet["error"]["message"])
+                    self.assertEqual(journal.read_bytes(), before)

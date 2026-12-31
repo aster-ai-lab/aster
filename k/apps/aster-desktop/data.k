@@ -152,6 +152,34 @@ fn thread_workspace(state: const u8[:], cwd: const u8[:], native: const u8[:]) -
     return str(cwd);
 }
 
+const HISTORY_READ_ONLY = "Session recovery failed. History is read-only. You can still export the available messages as Markdown.";
+
+fn history_read_only(dir: const u8[:], native: const u8[:]) -> bool {
+    var journal = effects::Journal { .. };
+    return effects::inspect(journal, dir, native).len > 0;
+}
+
+fn append_recovery_notice(items: u8[>..]&) {
+    var nodes: json::Node[>..] = [];
+    var decoded: u8[>..] = [];
+    let list, err = json::parse(items, nodes, decoded);
+    var ordinal = 0;
+    if list && err.len == 0 && value::is_array(list) {
+        json::each(list) { item =>
+            ordinal = max(ordinal, min(9007199254740990, value::number(item, "ordinal", 0)));
+        }
+        let nonempty = nodes.len > 1;
+        items.resize(items.len - 1, 0);
+        if nonempty { items.push(','); }
+    } else {
+        items.clear();
+        items.push('[');
+    }
+    format(items, "{\"id\":\"recovery-error\",\"ordinal\":", ordinal + 1,
+        ",\"ts\":null,\"turnId\":null,\"type\":\"notice\",\"level\":\"error\",\"text\":",
+        value::quoted(HISTORY_READ_ONLY)[..], "}]");
+}
+
 fn interrupted_turn_resumable(native: const u8[:], cwd: const u8[:], state: const u8[:]) -> bool {
     var dir: u8[>..] = [];
     if !locate_session_dir(state, cwd, native, dir) { return false; }

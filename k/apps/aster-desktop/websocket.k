@@ -1159,13 +1159,15 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
             desktopdata::thread_flags(dir, archived, pinned);
             desktopdata::thread_title(dir, title);
         }
+        let read_only = open_agent == "aster" && dir.len > 0 && desktopdata::history_read_only(dir, native);
+        if read_only { desktopdata::append_recovery_notice(items_arr); }
         let full_id = str(open_agent, ":", native);
         subscribe_client(hub.clients[cidx], full_id[..], 0);
         let summary: u8[>..] = if native_summary.len > 0 { str(native_summary[..]) } else {
             str("{\"id\":", value::quoted(full_id)[..], ",\"agentId\":", value::quoted(open_agent)[..], ",\"nativeId\":",
             value::quoted(native)[..], ",\"title\":", value::quoted(title)[..], ",\"preview\":null,\"cwd\":",
             value::quoted(base)[..], ",\"createdAt\":null,\"updatedAt\":0,\"source\":", value::quoted(open_agent)[..], ",\"origin\":null,",
-            "\"status\":\"idle\",\"live\":false,\"resumable\":", if open_agent == "aster" || open_agent == "claude" || open_agent == "codex" { "true" } else { "false" }, ",\"parent\":null,\"childCount\":0,\"model\":null,",
+            "\"status\":\"idle\",\"live\":false,\"resumable\":", if (open_agent == "aster" && !read_only) || open_agent == "claude" || open_agent == "codex" { "true" } else { "false" }, ",\"parent\":null,\"childCount\":0,\"model\":null,",
             "\"archived\":", archived, ",\"pinned\":", pinned, ",\"internal\":false,\"unseenFailureId\":null}")
         };
         send_text(sock, str("{\"id\":", id[..], ",\"result\":{\"thread\":", summary[..],
@@ -1190,6 +1192,17 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
             return;
         }
         let lidx = find_live(hub, tid);
+        let base = if lidx >= 0 { str(hub.threads[lidx].cwd[..]) }
+            else if requested_agent == "aster" { desktopdata::thread_workspace(state, workspace, native) }
+            else { str(workspace) };
+        if lidx < 0 && requested_agent == "aster" {
+            var dir: u8[>..] = [];
+            if desktopdata::locate_session_dir(state, base[..], native, dir) && desktopdata::history_read_only(dir, native) {
+                send_text(sock, str("{\"id\":", id[..], ",\"error\":{\"code\":\"bad_request\",\"message\":",
+                    value::quoted(desktopdata::HISTORY_READ_ONLY)[..], "}}"));
+                return;
+            }
+        }
         var acp_bin: u8[>..] = [];
         var discovered_binary: u8[>..] = [];
         let has_agent = (requested_agent == "aster" && desktopacp::find_acp_binary(acp_bin)) || (requested_agent != "aster" && desktopharness::resolve_binary(requested_agent, discovered_binary));
@@ -1236,9 +1249,6 @@ fn handle_rpc(hub: Hub&, ko: desktopkoffice::Bridge&, ko_peer: rpc::Peer&, cidx:
                 var cmd_ch = channel::ByteChannel { id: 0 };
                 var ready_ch = channel::ByteChannel { id: 0 };
                 var worker: i64 = 0;
-                let base = if lidx >= 0 { str(hub.threads[lidx].cwd[..]) }
-                    else if requested_agent == "aster" { desktopdata::thread_workspace(state, workspace, native) }
-                    else { str(workspace) };
                 // Capture before ACP accepts the next prompt so the new message is not replayed twice.
                 var prior: u8[>..] = [];
                 if lidx < 0 && requested_agent == "aster" {
