@@ -236,6 +236,35 @@ fn test_background_exit_and_failure_evidence() {
     }
 }
 
+fn test_background_observation_gap_is_caller_visible_and_unverified() {
+    let incomplete = jobs::Chunk { settled: true, incomplete: true, attempts: 3, .. };
+    assert(jobs::observation_status(incomplete) == "unresolved");
+    assert(jobs::observation_reason(incomplete) == "background_observation_incomplete");
+    let complete = jobs::Chunk { settled: true, incomplete: false, .. };
+    assert(jobs::observation_status(complete) == "complete");
+    assert(jobs::observation_reason(complete).len == 0);
+    let unsettled = jobs::Chunk { settled: false, incomplete: true, .. };
+    assert(jobs::observation_status(unsettled) == "unresolved");
+    assert(jobs::observation_reason(unsettled) == "background_process_unsettled");
+
+    var log = effects::Journal { .. };
+    let start = """{"event":"started","source_run":"r","task_id":"gap"}""";
+    let gap = """{"event":"exited","task_id":"gap","run":"r","source_run":"r","process_settled":true,"execution_future_released":true,"output_facts_retained":true,"process_settlement_basis":"execution_returned","disposition":"completed","cancelled":false,"timed_out":false,"output_complete":true,"observation_incomplete":true,"observation_status":"unresolved","reason_code":"background_observation_incomplete","observation_attempts":3,"exit_code":0,"effects":{"completeness":"incomplete","changes":[]}}""";
+    effects::fold(log, "background.output", "bg:gap:start", "", start, 1);
+    effects::fold(log, "background.output", "bg:gap:1", "", gap, 1);
+    assert(log.changed && !log.verified && !log.incomplete);
+    assert(effects::unresolved(log)[..] != "[]");
+
+    var views: taskview::State[>..] = [];
+    taskview::observe(views, "session", """{"sessionUpdate":"subagent_spawned","subagent_id":"gap","subagent_type":"local_bash","description":"background gap","startedAt":100}""");
+    taskview::observe(views, "session", """{"sessionUpdate":"subagent_finished","subagent_id":"gap","status":"unresolved","disposition":"completed","output":"background_observation_incomplete","reason_code":"background_observation_incomplete","observation_attempts":3}""");
+    let rendered = taskview::render(views, "session");
+    assert(find(rendered, "\"status\":\"unresolved\"") >= 0);
+    assert(find(rendered, "background_observation_incomplete") >= 0);
+    assert(find(rendered, "\"disposition\":\"completed\"") >= 0);
+    assert(find(rendered, "\"error\":\"background_observation_incomplete\"") >= 0);
+}
+
 fn test_late_background_mutation_invalidates_earlier_proof_live_and_on_replay() {
     var dir: u8[>..] = [];
     assert(os::create_temp_dir("aster-k-background-", dir));
@@ -257,6 +286,42 @@ fn test_late_background_mutation_invalidates_earlier_proof_live_and_on_replay() 
     defer { effects::close(replay); }
     assert(!replay.incomplete && replay.changed && replay.entries.len == 1);
     assert(effects::current_digest(replay)[..] == digest[..]);
+}
+
+thread_fn send_incomplete_background_terminal(out: channel::ByteChannel) {
+    let bytes = to_bytes([jobs::Chunk { stream: 0, code: 0, settled: true, attempts: 3, incomplete: true,
+        text: "{\"completeness\":\"incomplete\",\"changes\":[]}\n", .. }]);
+    channel::try_send(out, bytes);
+    channel::close(out);
+}
+
+fn test_background_finish_reports_recoverable_unresolved_without_losing_facts() {
+    var dir: u8[>..] = [];
+    assert(os::create_temp_dir("aster-k-background-unresolved-", dir));
+    defer { os::remove_dir_all(dir); }
+    assert(store::write_private(config::join_path(dir, "sample.jsonl"), ""));
+    var log = effects::Journal { .. };
+    assert(effects::open(log, dir, "sample").len == 0);
+    defer { effects::close(log); }
+    assert(effects::begin(log, "background unresolved"));
+    var job = jobs::Job { timeout: 1000, stop: sync::cancel_token_new(),
+        out: channel::open_bytes(4, 4096), extend: channel::open<i64>(1), .. };
+    job.uid.append("gap");
+    let started = str("{\"event\":\"started\",\"source_run\":", value::quoted(log.run_id)[..],
+        ",\"task_id\":\"gap\"}");
+    assert(effects::append(log, "background.output", "bg:gap:start", "", started));
+    job.thread = thread_spawn(send_incomplete_background_terminal, job.out);
+    var active: jobs::Job[>..] = [];
+    active.push(job);
+    var error: u8[>..] = [];
+    var unresolved = false;
+    assert(jobs::finish_status(active, log, error, unresolved));
+    assert(unresolved && error.len == 0 && log.changed && !log.verified);
+    assert(effects::unresolved(log)[..] != "[]");
+    let sequence = log.seq;
+    unresolved = false;
+    assert(jobs::finish_status(active, log, error, unresolved));
+    assert(unresolved && log.seq == sequence);
 }
 
 thread_fn exit_without_background_terminal(out: channel::ByteChannel) {

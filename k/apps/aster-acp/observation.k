@@ -50,9 +50,10 @@ fn observe_step(s: Session&, event: const agent::Event&) {
     }
 }
 
-fn close_observation(s: Session&, event: const agent::Event&) {
+fn close_observation(s: Session&, event: const agent::Event&, expired: bool = false) {
     if s.observation.id.len == 0 { return; }
-    let status = if event.kind == agent::ERROR { "failed" } else if event.key == "cancelled" { "cancelled" } else { "completed" };
+    let status = if expired { "failed" } else if event.kind == agent::ERROR { "failed" } else if event.key == "cancelled" { "cancelled" }
+        else if event.key == "unresolved" { "unresolved" } else { "completed" };
     send_observation(s, "run-closed", false, status);
     s.observation = Observation { .. };
 }

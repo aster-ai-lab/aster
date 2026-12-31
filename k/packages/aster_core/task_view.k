@@ -84,7 +84,7 @@ fn observe(items: State[>..]&, sid: const u8[:], data: const u8[:]) {
     }
     if kind != "subagent_finished" { return; }
     let status = value::text(node, "status");
-    if status != "completed" && status != "stopped" && status != "error" { return; }
+    if status != "completed" && status != "stopped" && status != "error" && status != "unresolved" { return; }
     let disposition = value::text(node, "disposition");
     state.finished = max(1, state.updated);
     state.status.clear();
@@ -98,7 +98,8 @@ fn observe(items: State[>..]&, sid: const u8[:], data: const u8[:]) {
 }
 
 fn terminal_status(status: const u8[:]) -> const u8[:] {
-    return if status == "stopped" { "cancelled" } else if status == "completed" { "completed" } else { "failed" };
+    return if status == "stopped" { "cancelled" } else if status == "completed" { "completed" }
+        else if status == "unresolved" { "unresolved" } else { "failed" };
 }
 
 fn resolve(items: const State[:], sid: const u8[:], key: const u8[:]) -> i64 {
@@ -164,7 +165,7 @@ fn render(items: const State[:], sid: const u8[:]) -> u8[>..] {
         let row = items[i];
         if n > 0 { out.push(','); }
         let summary = optional(row.summary);
-        let error = if row.status[..] == "error" || row.status[..] == "stopped" { summary[..] } else { "null" };
+        let error = if row.status[..] == "error" || row.status[..] == "stopped" || row.status[..] == "unresolved" { summary[..] } else { "null" };
         let finished = if row.finished > 0 { str(row.finished) } else { str("null") };
         let code = if row.exit_code >= 0 { str(row.exit_code) } else { str("null") };
         format(out, "{\"id\":", value::quoted(row.task)[..], ",\"type\":", value::quoted(row.role)[..],

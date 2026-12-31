@@ -387,6 +387,13 @@ fn clears_refusal_after_success(success: bool, watched: bool, partial: bool) -> 
     return watched || !partial;
 }
 
+// A recoverable background observation blocks a success claim, but it must not
+// replace a cancellation or an already-recorded hard failure.
+fn recovery_stop(reason: const u8[:], unresolved: bool) -> const u8[:] {
+    if unresolved && reason != "error" && reason != "cancelled" { return "unresolved"; }
+    return reason;
+}
+
 fn model_window(declared: i64, documented: i64) -> i64
     ensures positive: result > 0
     ensures explicit_first: declared <= 0 || result == declared

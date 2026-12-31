@@ -440,7 +440,14 @@ fn run_model(run: const Run&, log: effects::Journal&, history: u8[>..]&, totals:
     var trees: gitops::Tree[>..] = [];
     defer gitops::finish(run.workspace, trees);
     let reason = drive_inner(run, log, history, totals, error, active, trees, receipt, question);
-    if !jobs::finish(active, log, error) { return "error"; }
+    var unresolved = false;
+    if !jobs::finish_status(active, log, error, unresolved) { return "error"; }
+    let final_reason = policy::recovery_stop(reason, unresolved);
+    if final_reason == "unresolved" {
+        error.clear();
+        error.append("Background workspace observation is incomplete. Verified effects were preserved, but the run cannot claim a verified completion.");
+        return final_reason;
+    }
     return reason;
 }
 
@@ -876,7 +883,10 @@ fn run_bound(run: const Run&, log: effects::Journal&, history: u8[>..]&, totals:
         let accept = policy::may_complete(totals.verdict, stop[..] == "cancelled") && stop[..] == "end_turn" &&
             totals.checks > baseline.checks && goal::achieved(run, log, progress, history, totals);
         if sync::cancel_token_is_canceled(run.cancel) { stop = str("cancelled"); }
-        let accountable = policy::may_complete(totals.verdict, stop[..] == "cancelled");
+        // A background observation gap has a durable unresolved obligation.
+        // Keep its evidence and leave the run open to reconciliation instead
+        // of attempting a turn.complete append that must fail closed.
+        let accountable = stop[..] != "unresolved" && policy::may_complete(totals.verdict, stop[..] == "cancelled");
         let digest = effects::cut(log.state);
         if accountable && !effects::complete(log, stop) {
             post(Event { kind: ERROR, owner: run.owner, data: effects::UNAVAILABLE, .. });

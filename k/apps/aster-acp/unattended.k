@@ -96,6 +96,10 @@ fn write_terminal(server: const Server&, session: const Session&, event: const a
     if lost { reason.append("fact_store_unavailable"); detail.append("Durable fact store unavailable"); }
     else if expired { reason.append("deadline_exceeded"); detail.append("Aster Code execution deadline exceeded"); }
     else if success { reason.append("agent_end"); }
+    else if event.kind == agent::FINISHED && event.key == "unresolved" {
+        reason.append("background_observation_incomplete");
+        detail.append(event.data);
+    }
     else {
         if status == 429 || status >= 500 { reason.append("retryable_external"); }
         else if status >= 400 { reason.append("provider_rejected"); }

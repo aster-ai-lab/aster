@@ -17,6 +17,7 @@ const BYTE_CAP = 1048576;
 const LIMIT_MS = 28800000;
 const OBSERVE_ATTEMPTS = 3;
 const OBSERVE_MS = 3200;
+const RECOVERY_MS = 12800;
 
 struct Job {
     uid: u8[..128] = "",
@@ -107,15 +108,17 @@ fn supervise(entry: const Entry&, job: const Job&, observed: i64&, settled: bool
     return status;
 }
 
-thread_fn limit_observation(token: sync::CancelToken) {
-    if !sync::cancel_token_wait_done(token, OBSERVE_MS) { sync::cancel_token_cancel(token); }
+thread_fn limit_observation(token: sync::CancelToken, budget: i64) {
+    if !sync::cancel_token_wait_done(token, budget) { sync::cancel_token_cancel(token); }
 }
 
 // Cancellation terminates the command, not its final workspace read. All
-// retries share the original baseline and one independent cleanup deadline.
-fn observe_exit(before: const effects::Snapshot&, workspace: const u8[:], code: i64, count: i64, settled: bool) -> Chunk {
+// retries use the pre-command baseline. Recovery has its own bounded deadline.
+fn observe_exit(before: const effects::Snapshot&, workspace: const u8[:], code: i64, count: i64, settled: bool, prior: i64 = 0) -> Chunk {
+    let recovery = prior > 0;
     var token = sync::cancel_token_new();
-    let timer = thread_spawn(limit_observation, token);
+    let budget: i64 = if recovery { RECOVERY_MS } else { OBSERVE_MS };
+    let timer = thread_spawn(limit_observation, token, budget);
     defer {
         sync::cancel_token_mark_done(token);
         thread_wait(timer);
@@ -142,10 +145,10 @@ fn observe_exit(before: const effects::Snapshot&, workspace: const u8[:], code: 
         incomplete = issue.len > 0 || value::text(result, "completeness") != "complete";
         data.clear();
         data.append(delta[..]);
-        if !incomplete || sync::cancel_token_is_canceled(token) || before.partial || value::flag(result, "budget_exceeded") { break; }
+        if recovery || !incomplete || sync::cancel_token_is_canceled(token) || before.partial || value::flag(result, "budget_exceeded") { break; }
     }
     let expired = sync::cancel_token_is_canceled(token);
-    return Chunk { stream: 0, code: code, count: count, settled: release_proven(code, settled), attempts: attempts,
+    return Chunk { stream: 0, code: code, count: count, settled: release_proven(code, settled), attempts: attempts + prior,
         observed_from: first, observed_to: clock_ns(),
         observation_timeout: expired, incomplete: incomplete || expired, text: data[..] };
 }
@@ -158,6 +161,30 @@ fn recoverable_observation_failure(message: const u8[:]) -> bool {
     return starts_with(message, "Background workspace observation is incomplete");
 }
 
+fn observation_status(chunk: const Chunk&) -> const u8[:] {
+    return if !chunk.settled || chunk.incomplete { "unresolved" } else { "complete" };
+}
+
+fn observation_reason(chunk: const Chunk&) -> const u8[:] {
+    if !chunk.settled { return "background_process_unsettled"; }
+    if chunk.incomplete { return "background_observation_incomplete"; }
+    return "";
+}
+
+fn observe_settled(before: const effects::Snapshot&, entry: const Entry&, status: i64, count: i64, settled: bool) -> Chunk {
+    let terminal = observe_exit(before, entry.workspace, status, count, settled);
+    if terminal.incomplete && settled && status == 0 && !before.partial &&
+       (terminal.attempts == OBSERVE_ATTEMPTS || terminal.observation_timeout) &&
+       !sync::cancel_token_is_canceled(entry.parent) {
+        let notice = str("{\"sessionUpdate\":\"retry_state\",\"type\":\"retrying\",\"attempt\":1,\"maxRetries\":1,",
+            "\"reason\":\"Retrying background workspace observation\",\"observation_attempts\":", terminal.attempts, "}");
+        agent::post(agent::Event { kind: agent::NOTICE, owner: entry.owner, data: notice[..], .. });
+        sleep_ms(150);
+        return observe_exit(before, entry.workspace, status, count, settled, terminal.attempts);
+    }
+    return terminal;
+}
+
 thread_fn monitor(entry: Entry, job: Job) {
     var parent = entry.parent;
     defer sync::cancel_token_release(parent);
@@ -166,18 +193,23 @@ thread_fn monitor(entry: Entry, job: Job) {
     var count = 0;
     var settled = false;
     let status = supervise(entry, job, count, settled);
-    let terminal = observe_exit(before, entry.workspace, status, count, settled);
+    let terminal = observe_settled(before, entry, status, count, settled);
     publish(job, terminal);
     channel::close(job.out);
     let disposition = if !terminal.settled { "unknown" } else if status == process::TIMED_OUT { "timed_out" }
         else if status == process::CANCELLED { "cancelled" } else if status >= 0 { "completed" } else { "failed" };
-    let result = if !terminal.settled || terminal.incomplete { "error" } else if status == 0 { "completed" }
+    let result = if !terminal.settled { "error" } else if terminal.incomplete { "unresolved" } else if status == 0 { "completed" }
         else if status == process::CANCELLED { "stopped" } else { "error" };
+    let observation = observation_status(terminal);
+    let reason = observation_reason(terminal);
     let code = if status >= 0 { str(status) } else { str("null") };
     let update = str("{\"sessionUpdate\":\"subagent_finished\",\"subagent_id\":\"", job.uid[..],
         "\",\"child_session_id\":\"", job.uid[..], "\",\"status\":\"", result, "\",\"exitCode\":", code[..],
         ",\"disposition\":\"", disposition, "\",\"duration_ms\":", max(0, time_ns() / 1000000 - entry.started),
-        ",\"tool_calls\":0,\"turns\":0,\"tokens_used\":0,\"will_wake\":false,\"output\":\"", disposition, "\"}");
+        ",\"tool_calls\":0,\"turns\":0,\"tokens_used\":0,\"will_wake\":false,\"output\":\"",
+        if reason.len > 0 { reason } else { disposition }, "\",\"observation_status\":\"", observation,
+        "\",\"reason_code\":\"", if reason.len > 0 { reason } else { "none" },
+        "\",\"observation_attempts\":", terminal.attempts, ",\"observation_timed_out\":", terminal.observation_timeout, "}");
     agent::post(agent::Event { kind: agent::JOB_END, owner: entry.owner, key: job.uid[..], data: update[..], .. });
 }
 
@@ -199,6 +231,8 @@ fn record(job: Job&, chunk: const Chunk&, log: effects::Journal&) -> bool {
         let cancelled = chunk.code == process::CANCELLED;
         let basis = if !chunk.settled { "unproven" } else if timeout || cancelled { "backend_drop_contract" } else { "execution_returned" };
         let status = if !chunk.settled { "unknown" } else if timeout { "timed_out" } else if cancelled { "cancelled" } else if chunk.code >= 0 { "completed" } else { "failed" };
+        let observation = observation_status(chunk);
+        let reason = observation_reason(chunk);
         let code = if chunk.code < 0 { str("null") } else { str(chunk.code) };
         job.disposition.append(status);
         job.done = true;
@@ -216,6 +250,7 @@ fn record(job: Job&, chunk: const Chunk&, log: effects::Journal&) -> bool {
             ",\"output_facts_retained\":true,\"output_observed_bytes\":", chunk.count, ",\"output_complete\":", chunk.code >= 0,
             ",\"observation_attempts\":", chunk.attempts, ",\"observation_timed_out\":", chunk.observation_timeout,
             ",\"observed_from_ns\":", chunk.observed_from, ",\"observed_to_ns\":", chunk.observed_to,
+            ",\"observation_status\":\"", observation, "\",\"reason_code\":\"", if reason.len > 0 { reason } else { "none" }, "\"",
             ",\"observation_incomplete\":", chunk.incomplete, ",\"effects\":", chunk.text, "}");
         if log.background.len != 0 { log.background.push(','); }
         json::format_string(log.background, key);
@@ -239,8 +274,9 @@ fn drain(job: Job&, log: effects::Journal&) -> bool {
     return true;
 }
 
-fn finish(active: Job[>..]&, log: effects::Journal&, error: u8[>..]&) -> bool {
+fn finish_status(active: Job[>..]&, log: effects::Journal&, error: u8[>..]&, unresolved: bool&) -> bool {
     var ok = true;
+    unresolved = false;
     for job in active { if !job.done && !job.joined { sync::cancel_token_cancel(job.stop); } }
     for j in active.len {
         let job: Job& = active[j];
@@ -255,13 +291,22 @@ fn finish(active: Job[>..]&, log: effects::Journal&, error: u8[>..]&) -> bool {
             channel::release(job.extend);
             channel::release(job.out);
         }
-        if ok && job.failure.len > 0 && !recoverable_observation_failure(job.failure[..]) {
-            ok = false;
-            error.clear();
-            error.append(job.failure[..]);
+        if job.failure.len > 0 {
+            if recoverable_observation_failure(job.failure[..]) {
+                unresolved = true;
+            } else if ok {
+                ok = false;
+                error.clear();
+                error.append(job.failure[..]);
+            }
         }
     }
     return ok;
+}
+
+fn finish(active: Job[>..]&, log: effects::Journal&, error: u8[>..]&) -> bool {
+    var unresolved = false;
+    return finish_status(active, log, error, unresolved);
 }
 
 fn handle(active: Job[>..]&, log: effects::Journal&, run: const agent::Run&, args: json::Node?, out: u8[>..]&, exit_code: i64&) -> bool {
