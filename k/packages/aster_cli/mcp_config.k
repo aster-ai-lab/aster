@@ -47,7 +47,7 @@ fn extract(doc: toml::Doc&, name: const u8[:], scope: const u8[:], file: const u
         let key = doc.key_buf[row.key_start..row.key_start+row.key_len];
         if !starts_with(key, base[..]) { continue; }
         let attr = key[base.len..];
-        if attr == "command" { if !toml::get_str(doc, key, command) || command.len == 0 { return false; } }
+        if attr == "command" { if !toml::get_str(doc, key, command) || command.len == 0 || contains(command[..], 0) { return false; } }
         else if attr == "url" { if !toml::get_str(doc, key, url) || !connector::target(url) { return false; } }
         else if attr == "type" { if !toml::get_str(doc, key, kind) || (kind[..] != "sse" && kind[..] != "http" && kind[..] != "stdio") { return false; } }
         else if attr == "enabled" {

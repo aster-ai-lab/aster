@@ -251,13 +251,23 @@ fn emit(out: u8[>..]&, name: const u8[:], data: const u8[:], fish: bool, power: 
     if fish { format(out, "set -gx ", name, " '"); }
     else if power { format(out, "$env:", name, " = '"); }
     else { format(out, "export ", name, "='"); }
-    for byte in data {
+    var i = 0;
+    while i < data.len {
+        let byte = data[i];
+        if power && byte == 0xE2 && i + 2 < data.len && data[i + 1] == 0x80 && data[i + 2] >= 0x98 && data[i + 2] <= 0x9B {
+            // PowerShell treats Unicode U+2018..U+201B as single-quote delimiters.
+            out.append(data[i..i + 3]);
+            out.append(data[i..i + 3]);
+            i += 3;
+            continue;
+        }
         if byte == '\'' {
             if fish { out.append("\\'"); }
             else if power { out.append("''"); }
             else { out.append("'\"'\"'"); }
         } else if fish && byte == '\\' { out.append("\\\\"); }
         else { out.push(byte); }
+        i++;
     }
     out.append("'\n");
 }

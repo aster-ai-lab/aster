@@ -23,6 +23,10 @@ fn prerelease(v: const u8[:]) -> bool {
     return fields == 3;
 }
 
+fn char_rank(c: u8) -> i64 {
+    return if c == '-' { -1 } else { (c as i64) + 1 };
+}
+
 // Numeric runs are compared without truncating them to machine integers.
 fn order(a: const u8[:], b: const u8[:]) -> i64 {
     let left = plain(a);
@@ -41,7 +45,7 @@ fn order(a: const u8[:], b: const u8[:]) -> i64 {
             let diff = compare(left[x..i], right[y..j]);
             if diff != 0 { return diff; }
         } else {
-            if left[i] != right[j] { return (left[i] as i64) - right[j]; }
+            if left[i] != right[j] { return char_rank(left[i]) - char_rank(right[j]); }
             i++;
             j++;
         }

@@ -146,7 +146,7 @@ fn argv(item: const Declaration&, out: u8[>..]&) -> bool {
     var buf: u8[>..] = [];
     let args, err = json::parse(item.args, nodes, buf);
     guard args else { return false; }
-    if err.len != 0 || !value::is_array(args) { return false; }
+    if err.len != 0 || !value::is_array(args) || item.command.len == 0 || contains(item.command, 0) { return false; }
     out.append(item.command);
     out.push(0);
     json::each(args) { arg =>

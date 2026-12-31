@@ -93,7 +93,9 @@ fn inspect_error_body(stream: agent_http::Stream&, status: i64, exceeded: bool&,
         exceeded = true;
     }
     if status == 429 && (code == "insufficient_quota" || code == "billing_hard_limit_reached" ||
-        kind == "insufficient_quota" || kind == "billing_hard_limit_reached") {
+        code == "exceeded_current_quota_error" || code == "quota_exceeded" ||
+        kind == "insufficient_quota" || kind == "billing_hard_limit_reached" ||
+        kind == "exceeded_current_quota_error" || kind == "quota_exceeded") {
         billing_limit = true;
     }
 }
@@ -124,6 +126,7 @@ fn open_stream(req: const http::Request&, token: sync::CancelToken, owner: i64, 
                 if status == 403 { detail.append("Kimi denied access. Check account and endpoint permissions."); }
                 else { detail.append("Kimi rejected the request. Check model and reasoning settings."); }
             }
+            else if billing_limit { detail.append("Model provider billing quota exceeded (HTTP 429)."); }
             else { format(detail, "Model provider returned HTTP ", status, "."); }
             return status;
         }
