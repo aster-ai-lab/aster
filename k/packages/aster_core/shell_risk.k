@@ -254,7 +254,8 @@ fn heredoc_marker(line: const u8[:]) -> i64 {
         }
         if ch == '\\' { escape = true; continue; }
         if ch == 39 || ch == 34 { quote = ch; continue; }
-        if ch == '<' && i + 1 < line.len && line[i + 1] == '<' { return i; }
+        if ch == '<' && i + 1 < line.len && line[i + 1] == '<' &&
+            (i == 0 || line[i - 1] != '<') && (i + 2 >= line.len || line[i + 2] != '<') { return i; }
     }
     return -1;
 }
@@ -266,6 +267,8 @@ fn heredoc_delimiter(line: const u8[:], out: u8[..256]&) -> bool {
     if at < line.len && line[at] == '-' { at++; }
     while at < line.len && (line[at] == ' ' || line[at] == '\t') { at++; }
     if at >= line.len { return false; }
+    if line[at] == '\\' { at++; }
+    if at >= line.len { return false; }
     let quote = if line[at] == 39 || line[at] == 34 { line[at] } else { 0 as u8 };
     if quote != 0 { at++; }
     let start = at;
@@ -273,9 +276,10 @@ fn heredoc_delimiter(line: const u8[:], out: u8[..256]&) -> bool {
         while at < line.len && line[at] != quote { at++; }
         if at >= line.len || at == start { return false; }
     } else {
-        while at < line.len && line[at] != ' ' && line[at] != '\t' && line[at] != '\r' { at++; }
+        while at < line.len && !contains(" \t\r;&|<>()", line[at]) { at++; }
         if at == start { return false; }
     }
+    if at - start > out.cap { return false; }
     out.append(line[start..at]);
     return out.len > 0;
 }
@@ -286,7 +290,7 @@ fn heredoc_is_quoted(line: const u8[:]) -> bool {
     var at = marker + 2;
     if at < line.len && line[at] == '-' { at++; }
     while at < line.len && (line[at] == ' ' || line[at] == '\t') { at++; }
-    return at < line.len && (line[at] == 39 || line[at] == 34);
+    return at < line.len && (line[at] == 39 || line[at] == 34 || line[at] == '\\');
 }
 
 fn heredoc_has_command_substitution(command: const u8[:]) -> bool {
@@ -304,16 +308,50 @@ fn heredoc_has_command_substitution(command: const u8[:]) -> bool {
     return false;
 }
 
+fn shell_name(name: const u8[:]) -> bool {
+    for program in ["sh", "bash", "zsh", "dash", "ksh", "fish", "eval"] {
+        if name == program { return true; }
+    }
+    return false;
+}
+
+fn has_shell_command(segment: const u8[:]) -> bool {
+    var head = true;
+    var start = -1;
+    for i in segment.len + 1 {
+        let ch = if i == segment.len { 0 as u8 } else { segment[i] };
+        let boundary = ch == 0 || contains(" \t\r\n;&|()", ch);
+        if boundary {
+            if start >= 0 {
+                let tok = segment[start..i];
+                if head {
+                    let name = binary(tok);
+                    if name == "command" || name == "exec" || name == "builtin" || name == "env" ||
+                        name == "nice" || name == "time" || name == "!" || name == "then" ||
+                        name == "do" || name == "else" || name == "elif" || starts_with(tok, "-") ||
+                        contains(tok, '=') {
+                    } else if shell_name(name) {
+                        return true;
+                    } else {
+                        head = false;
+                    }
+                }
+                start = -1;
+            }
+            if contains("\n;&|()", ch) { head = true; }
+        } else if start < 0 {
+            start = i;
+        }
+    }
+    return false;
+}
+
 fn shell_heredoc(line: const u8[:]) -> bool {
     let marker = heredoc_marker(line);
     if marker < 0 { return false; }
-    let prefix = trim(line[..marker]);
-    for form in ["sh -c", "bash -c", "zsh -c", "dash -c", "ksh -c", "fish -c", "eval "] {
-        if find(prefix, form) >= 0 { return true; }
-    }
-    for form in ["| sh", "| bash", "| zsh", "| dash", "| ksh", "| fish"] {
-        if find(line, form) >= 0 { return true; }
-    }
+    if has_shell_command(line[..marker]) { return true; }
+    let pipe = find(line[marker..], "|");
+    if pipe >= 0 && has_shell_command(line[marker + pipe + 1..]) { return true; }
     return false;
 }
 
@@ -401,6 +439,38 @@ fn inspect(command: const u8[:], review: bool&, depth: i64 = 0, work: const u8[:
     return reason;
 }
 
+recursive fn inspect_substitutions(word: const u8[:], review: bool&, inline_code: bool&, paths: u8[>..]&, depth: i64) -> const u8[:] {
+    var i = 0;
+    while i < word.len {
+        if word[i] == '$' && i + 1 < word.len && word[i + 1] == '(' {
+            var nested = 1;
+            var j = i + 2;
+            while j < word.len && nested > 0 {
+                if word[j] == '(' { nested++; }
+                else if word[j] == ')' { nested--; }
+                j++;
+            }
+            if nested == 0 {
+                let reason = inspect_command(word[i + 2..j - 1], review, inline_code, paths, depth + 1, "");
+                if reason.len > 0 { return reason; }
+                i = j;
+                continue;
+            }
+        } else if word[i] == 96 {
+            var j = i + 1;
+            while j < word.len && word[j] != 96 { j++; }
+            if j < word.len {
+                let reason = inspect_command(word[i + 1..j], review, inline_code, paths, depth + 1, "");
+                if reason.len > 0 { return reason; }
+                i = j + 1;
+                continue;
+            }
+        }
+        i++;
+    }
+    return "";
+}
+
 recursive fn inspect_command(command: const u8[:], review: bool&, inline_code: bool&, paths: u8[>..]&, depth: i64, work: const u8[:]) -> const u8[:] {
     if depth > 4 || command.len > 65536 { return "command exceeds analysis limits"; }
     var source_bytes: u8[..65536] = "";
@@ -425,6 +495,7 @@ recursive fn inspect_command(command: const u8[:], review: bool&, inline_code: b
     var escape = false;
     var pending = false;
     var glob = false;
+    var has_subst = false;
     var start = 0;
     var line_start = 0;
     for i in source.len + 1 {
@@ -460,8 +531,8 @@ recursive fn inspect_command(command: const u8[:], review: bool&, inline_code: b
                             if !narrow_git(source) && !(word[..] == "log" && bounded_log(simple_line(source, line_start))) { review = true; }
                         }
                     }
-                    if a.test && starts_with(word[..], "$(") && ends_with(word[..], ")") {
-                        let reason = inspect_command(word[2..word.len - 1], review, inline_code, paths, depth + 1, "");
+                    if has_subst {
+                        let reason = inspect_substitutions(word[..], review, inline_code, paths, depth);
                         if reason.len > 0 { return reason; }
                     }
                     // Keep explicit path operands separate from the executable and
@@ -481,6 +552,7 @@ recursive fn inspect_command(command: const u8[:], review: bool&, inline_code: b
                 last.append(word[..]);
                 pending = false;
                 glob = false;
+                has_subst = false;
                 word.clear();
             }
             // A function definition is an unquoted identifier in command
@@ -507,6 +579,7 @@ recursive fn inspect_command(command: const u8[:], review: bool&, inline_code: b
         if !escape && quote == 0 && !exit_code && contains("*?[{", ch) { glob = true; }
         if !escape && quote != 39 {
             let next = if i + 1 < source.len { source[i + 1] } else { 0 as u8 };
+            if ch == 96 || (ch == '$' && next == '(') { has_subst = true; }
             // Parentheses outside quotes are token boundaries scanned below.
             if ch == 96 || (ch == '$' && next != '?' && !(next == '(' && (quote == 0 || a.test)) &&
                 !(quote == '"' && scalar_condition(simple_line(source, line_start))) &&

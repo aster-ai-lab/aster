@@ -1035,6 +1035,10 @@ fn run_turn(run: Run&, submission: const Submission&) {
         return;
     }
     var original = str(submission.text);
+    if !run.unattended && run.reply_language.len == 0 && !starts_with(trim(original[..]), "/") {
+        let inferred = language(original);
+        if valid_output_language(inferred) { run.reply_language.append(inferred); }
+    }
     if submission.compact == 0 {
         var available: u8[>..] = [];
         skills::catalog(run, available);

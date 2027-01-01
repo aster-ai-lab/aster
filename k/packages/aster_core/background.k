@@ -174,14 +174,15 @@ fn observation_reason(chunk: const Chunk&) -> const u8[:] {
 
 fn observe_settled(before: const effects::Snapshot&, entry: const Entry&, status: i64, count: i64, settled: bool) -> Chunk {
     let terminal = observe_exit(before, entry.workspace, status, count, settled);
-    if terminal.incomplete && settled && status == 0 && !before.partial &&
+    if terminal.incomplete && settled && status >= 0 && !before.partial &&
        (terminal.attempts == OBSERVE_ATTEMPTS || terminal.observation_timeout) &&
        !sync::cancel_token_is_canceled(entry.parent) {
+        let prior_attempts = terminal.attempts;
         let notice = str("{\"sessionUpdate\":\"retry_state\",\"type\":\"retrying\",\"attempt\":1,\"maxRetries\":1,",
-            "\"reason\":\"Retrying background workspace observation\",\"observation_attempts\":", terminal.attempts, "}");
+            "\"reason\":\"Retrying background workspace observation\",\"observation_attempts\":", prior_attempts, "}");
         agent::post(agent::Event { kind: agent::NOTICE, owner: entry.owner, data: notice[..], .. });
         sleep_ms(150);
-        return observe_exit(before, entry.workspace, status, count, settled, terminal.attempts);
+        return observe_exit(before, entry.workspace, status, count, settled, prior_attempts);
     }
     return terminal;
 }

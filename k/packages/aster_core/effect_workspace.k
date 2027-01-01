@@ -158,21 +158,24 @@ thread_fn hash_range(batch: Range) {
     channel::try_send(batch.channel, result);
 }
 
-fn fill(snapshot: Snapshot&, root: const u8[:], start: i64, end: i64) {
+fn fill(snapshot: Snapshot&, root: const u8[:], start: i64, end: i64, allow_defer: bool = false) {
     for i in start..end {
         if stopped(snapshot.cancel) { snapshot.partial = true; return; }
         var item = snapshot.items[i];
         if item.kind == 1 {
-            if !fingerprint(root, stamp_name(snapshot, item), item, snapshot.cancel) { snapshot.partial = true; }
+            if !fingerprint(root, stamp_name(snapshot, item), item, snapshot.cancel) {
+                if allow_defer && item.versioned && !stopped(snapshot.cancel) { item.deferred = true; }
+                else { snapshot.partial = true; }
+            }
             snapshot.items[i] = item;
         }
     }
 }
 
-fn hashes(snapshot: Snapshot&, root: const u8[:]) {
+fn hashes(snapshot: Snapshot&, root: const u8[:], allow_defer: bool = false) {
     let count = snapshot.items.len;
     let threads = min(min(6, hardware_threads()), count / 512);
-    if threads < 2 { fill(snapshot, root, 0, count); return; }
+    if threads < 2 { fill(snapshot, root, 0, count, allow_defer); return; }
     let stride = (count + threads - 1) / threads;
     let channel = channel::open_bytes(threads, 33 * stride + 4);
     defer { channel::close(channel); channel::release(channel); }
@@ -230,10 +233,10 @@ fn capture(snapshot: Snapshot&, root: const u8[:], cancel: sync::CancelToken = s
     // As in Reconcile's non-Git walk, a large tree uses device, inode,
     // permissions, size and both nanosecond timestamps. Only affected
     // paths need full content hashes for the effect receipt.
-    finish_capture(snapshot, !require_content);
+    finish_capture(snapshot, !require_content && (snapshot.items.len > 64 || snapshot.bytes > 1048576), !require_content);
 }
 
-fn finish_capture(snapshot: Snapshot&, defer_content: bool) {
+fn finish_capture(snapshot: Snapshot&, defer_content: bool, allow_defer: bool = false) {
     let root = str(snapshot.root[..]);
     if defer_content {
         var remaining = 134217728;
@@ -252,7 +255,7 @@ fn finish_capture(snapshot: Snapshot&, defer_content: bool) {
         for item in snapshot.items {
             if item.kind == 1 && item.size > 33554432 { exceeded(snapshot, "file bytes", 33554432); break; }
         }
-        hashes(snapshot, root);
+        hashes(snapshot, root, allow_defer);
     }
     sort(snapshot.items[..]) { a, b => compare(a.key[..], b.key[..]) < 0 }
 }

@@ -189,6 +189,13 @@ fn observe(run: const agent::Run&, log: effects::Journal&, tool: const u8[:], ar
         }
         return;
     }
+    if tool == "bash" {
+        if ok && exit_code == 0 && !log.incomplete && run.host.disk && !contract::applies(run.suites, run.workspace) && all_current(run, log) {
+            log.verified = true;
+            totals.checks++;
+        }
+        return;
+    }
     if changes > 0 {
         let edit = tool == "write" || tool == "edit" || tool == "patch" || tool == "office_file";
         let index = if committed.len > 71 { effects::entry_index(log, committed[71..]) } else { -1 };

@@ -19,6 +19,7 @@ import .effect_log;
 import .background;
 import .git_tool;
 import .plugins;
+import .verification;
 
 struct Reader {
     index: i64,
@@ -50,7 +51,7 @@ thread_fn batch_reader(run: Run, name: u8[], input: u8[], mailbox: channel::Byte
     if channel::try_send(mailbox, output) != 1 { channel::close(mailbox); }
 }
 
-fn receive_step(run: const Run&, plan: batches::Plan&, readers: Reader[>..]&) {
+fn receive_step(run: const Run&, plan: batches::Plan&, readers: Reader[>..]&, log: effects::Journal&, totals: Usage&) {
     for reader in readers {
         thread_wait(reader.thread);
         var result: u8[>..] = [];
@@ -63,14 +64,19 @@ fn receive_step(run: const Run&, plan: batches::Plan&, readers: Reader[>..]&) {
             batches::complete(plan, reader.index, success, -1, result[..result.len - 1]);
         }
         let entry = plan.entries[reader.index];
+        let raw_args = batches::get(plan.arguments, entry.args);
+        let raw_out = batches::get(plan.output, entry.result);
+        if entry.success && run.continuation && entry.name[..] == "read" && log.checked_read.len == 0 {
+            if verification::read_report(run, log, raw_args, raw_out).len > 0 { totals.checks++; }
+        }
         var diff: u8[>..] = [];
-        tool_close(run, reader.call, batches::get(plan.arguments, entry.args), entry.success, entry.exit_code,
-            batches::get(plan.output, entry.result), diff, "");
+        tool_close(run, reader.call, raw_args, entry.success, entry.exit_code,
+            raw_out, diff, "");
     }
     readers.clear();
 }
 
-fn parallel_step(run: const Run&, plan: batches::Plan&, step: i64) {
+fn parallel_step(run: const Run&, plan: batches::Plan&, step: i64, log: effects::Journal&, totals: Usage&) {
     var readers: Reader[>..] = [];
     for item, index in plan.entries {
         if item.step != step || item.finished { continue; }
@@ -83,9 +89,9 @@ fn parallel_step(run: const Run&, plan: batches::Plan&, step: i64) {
         executing(run, call);
         let thread = thread_spawn(batch_reader, copy(run), item.name[..], raw, box);
         readers.push(Reader { index: index, call: call, mailbox: box, thread: thread });
-        if readers.len == plan.concurrency { receive_step(run, plan, readers); }
+        if readers.len == plan.concurrency { receive_step(run, plan, readers, log, totals); }
     }
-    receive_step(run, plan, readers);
+    receive_step(run, plan, readers, log, totals);
 }
 
 fn run_batch(run: const Run&, batch: const model::Call&, raw: const u8[:], totals: Usage&, result: u8[>..]&,
@@ -125,7 +131,7 @@ fn run_batch(run: const Run&, batch: const model::Call&, raw: const u8[:], total
             if item.step == step && !item.finished && !safe_parallel(run, item.name) { parallel = false; }
         }
         if policy::parallel_batch(parallel, size, plan.concurrency, sync::cancel_token_is_canceled(run.cancel)) {
-            parallel_step(run, plan, step);
+            parallel_step(run, plan, step, log, totals);
         } else {
             for i in plan.entries.len {
                 let item = plan.entries[i];
@@ -144,6 +150,9 @@ fn run_batch(run: const Run&, batch: const model::Call&, raw: const u8[:], total
                 tool_open(run, call, input);
                 let ok = execute_one(run, call, input, totals, response, timeout_meta, declined, progress, denied,
                     active, trees, log, status, changes, photos, committed, screen, details, source);
+                if ok && run.continuation && item.name[..] == "read" && log.checked_read.len == 0 {
+                    if verification::read_report(run, log, input, response).len > 0 { totals.checks++; }
+                }
                 tool_close(run, call, input, ok, status, response, changes, timeout_meta);
                 batches::complete(plan, i, ok, status, response);
                 if declined || denied > 0 {
