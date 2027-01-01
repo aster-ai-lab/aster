@@ -105,7 +105,7 @@ def effects(acp):
     # Retain detailed observations independently of Bombadil's per-action receipts.
     rows = {}
     with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0), driver.Playback) as server:
-        probes = current_effect_driver(Path(tmp))
+        probes = current_effect_driver(Path(tmp).resolve())
         server.debug = False
         Thread(target=server.serve_forever, daemon=True).start()
         try:

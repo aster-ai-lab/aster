@@ -116,7 +116,7 @@ def execute(peer, server, spec, debug, *, sid=None, meta=None):
         path.parent.mkdir(exist_ok=True, parents=True)
         path.write_bytes(text.encode())
     if sid is None:
-        session = peer.rpc("session/new", dict(cwd=str(peer.workspace), mcpServers=[]))["result"]
+        session = peer.rpc("session/new", dict(cwd=str(peer.workspace), mcpServers=[], _meta=dict(permissionPosture="default")))["result"]
         sid = session["sessionId"]
     peer.request += 1
     server.active, server.sent, server.outputs, server.available = spec, 0, [], False
