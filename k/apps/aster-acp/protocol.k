@@ -17,7 +17,7 @@ import aster_core.recurring;
 import aster_core.workflow;
 import .connections;
 
-const ACP_VERSION = "9.5.2";
+const ACP_VERSION = "9.5.3";
 
 struct Session {
     circuit: breaker::Scope = breaker::Scope { .. },
