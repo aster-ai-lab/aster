@@ -22,8 +22,23 @@ def cases(sid):
                     "Tokens:  0 prompt, 0 completion, 0 total\nCache:   not reported by the provider\n"
                     "Results: 0 tool results, 0 bytes; 0 repeated (0 bytes)")
     yield "/tools", "Tools: 29 total\n\nBuiltin (29):\n  • " + "\n  • ".join(TOOLS)
-    yield "/mcp", "No MCP servers connected."
-    yield "/help", "Use /help to see available commands."
+    yield "/mcp", "No MCP servers connected.\n\nMCP servers:\n  (no MCP servers configured for this session)\n"
+    yield "/help", (
+        "Available commands:\n"
+        "  /clear - Clear model context and keep saved chat history\n"
+        "  /compact - Manually trigger context compaction\n"
+        "  /cost - Show token usage and estimated cost\n"
+        "  /dream - Consolidate memory now (merge observations into topics)\n"
+        "  /flush - Save this session's memory to disk now\n"
+        "  /goal <objective> | status | pause | resume | clear - Set, pause, resume, or clear a durable goal\n"
+        "  /help - List available commands\n"
+        "  /history - Show conversation stats\n"
+        "  /mcp - List connected MCP servers and their tools\n"
+        "  /memory remember <text> | list [query] | next <cursor> [query] | read <id> | delete <id> <revision> - Inspect and manage stored memories\n"
+        "  /model [provider/model] - Show or switch the current model\n"
+        "  /tasks [stop <task-id>] - Inspect background tasks or stop a task\n"
+        "  /tools - List registered tools"
+    )
     yield "/memory", "Stored memories: 0\n\n"
     yield "/tasks", "No background tasks."
     yield "/tasks stop", "Usage: /tasks [stop <task-id>]"
@@ -34,7 +49,7 @@ def cases(sid):
     yield "/model", "Current model: unused/disabled"
     for name in ("flush", "dream", "unknown", "无命令"):
         yield " /" + name + "  first /tmp/test", "Unknown command: /" + name + "\nType /help for available commands."
-    yield "/clear", "Cleared 0 messages."
+    yield "/clear", "Cleared 0 messages from model context. Saved chat history is retained."
 
 
 def prompt(peer, sid, command):
