@@ -73,7 +73,7 @@ thread_fn discover_model(index: i64, base: config::Provider, model: config::Mode
     }
     var target = http::ParsedUrl { .. };
     if http::parse_url(req.url, target) && !p.unavailable && p.key[..] != "替换为你的密钥" {
-        req.allow_private = target.host[..] == "127.0.0.1" || target.host[..] == "localhost" || target.host[..] == "::1";
+        req.allow_private = model::private_lan_host(target.host[..]);
         req.headers.append("Accept: application/json\r\n");
         if anthropic {
             if !http::header_blob_has(headers, "anthropic-version") { req.headers.append("anthropic-version: 2023-06-01\r\n"); }

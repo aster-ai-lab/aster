@@ -2,62 +2,55 @@
 
 ## Scope & Fixes Landed
 
-1. **`aster-cli` & `aster-acp-client` Deep Security/Reliability Audit (~19.8k LOC / 89 `.k` files)**
-   - **`k/packages/aster_cli/tool_version.k` (`toolversion::order`)**: Fixed strict-weak-ordering cycle on SemVer 2.0.0 (`"1.0+build" < "1.0-alpha" < "1.0" < "1.0+build"`) via `char_rank()` (`'-'` -> `-1`, others -> `(c as i64) + 1`).
-   - **`k/packages/aster_cli/mcp_config.k` & `k/packages/aster_core/connectors.k`**: Rejected NUL bytes (`0`) in MCP server `command` (preventing TOML `\u0000` argument truncation/injection).
-   - **`k/packages/aster_cli/env_runtime.k` (`envrun::emit`)**: Doubled PowerShell Unicode single-quote delimiters (`U+2018..U+201B`, UTF-8 `0xE2 0x80 0x98..0x9B`) in `aster activate powershell` to prevent single-quoted string breakout.
-2. **Billing/Quota Fast-Fail Hardening**
-   - **`k/packages/aster_core/retry.k` (`inspect_error_body`)**: Classified `exceeded_current_quota_error` and `quota_exceeded` on HTTP 429 as non-retryable `billing_limit` with explicit message `"Model provider billing quota exceeded (HTTP 429)."`, eliminating the ~5-minute (`10 x 30s`) stall on exhausted provider quotas while preserving retry recovery on ordinary rate-limit 429s.
-3. **Hermetic Lockfile & Multi-Platform Archive Qualification**
-   - **`k/k.lock`**: Regenerated via `k lock --offline` and verified via `k lock --locked --offline` so `Pure K native archive qualification` passes across all 5 native targets (`linux-x64`, `linux-x64-musl`, `linux-arm64`, `linux-arm64-musl`, `win32-x64`).
-4. **Enterprise GA Soak & Regression Suite**
-   - **`tests/e2e/enterprise_ga_soak_e2e.py`**: Added hermetic + live verification covering CLI health, PowerShell Unicode quote escaping, HTTP 429 quota fast-fail, transient 429 recovery, 8-session / 24-turn concurrent ACP soak with `session/load` and RSS check, and live `~/.aster/config.acl` `kimi-03/k3.2-flash` fast-fail.
+1. **Private LAN/VPC Enterprise Model Provider Support (`transport.k`, `discovery.k`, `providers.k`)**
+   - Live testing against `~/.aster/config.acl`'s `local/glimmer-1.5-30b` (`http://10.22.36.147:8000/v1`) revealed that `transport.k:97`, `discovery.k:76`, and `providers.k:45` only allowed `127.0.0.1`/`localhost`/`::1`, blocking all RFC1918 private LAN/intranet model endpoints.
+   - Added `model::private_lan_host()` allowing loopback and explicitly configured RFC1918 IPv4 literals (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`) while preserving DNS-rebinding SSRF protection on public hostnames and blocking link-local metadata (`169.254.0.0/16`).
+2. **`aster-cli` & `aster-acp-client` Deep Security/Reliability Audit (~19.8k LOC / 89 `.k` files)**
+   - **`k/packages/aster_cli/tool_version.k` (`toolversion::order`)**: Fixed strict-weak-ordering cycle on SemVer 2.0.0.
+   - **`k/packages/aster_cli/mcp_config.k` & `k/packages/aster_core/connectors.k`**: Rejected NUL bytes (`0`) in MCP server `command`.
+   - **`k/packages/aster_cli/env_runtime.k` (`envrun::emit`)**: Doubled PowerShell Unicode single-quote delimiters (`U+2018..U+201B`).
+3. **Core / ACP Protocol Parity & Reliability**
+   - **`k/packages/aster_core/retry.k`**: Classified `exceeded_current_quota_error` / `quota_exceeded` on HTTP 429 as non-retryable `billing_limit` (fast-fail in 0.03s instead of ~5m retry stall).
+   - **`k/apps/aster-acp/connections.k`**: Restored degraded MCP session open by default unless `aster/requireAllMcpServers: true` is explicitly passed.
+   - **`k/packages/aster_core/agent.k` & `k/apps/aster-desktop/acp_runtime.k`**: Gated interactive refusal-cycle text summary behind `ASTER_SUMMARIZE_REFUSAL=1` (preserving Desktop #443 summaries while restoring 100% ACP/Rust parity on `run.tool_refusal_cycle`); gated `model.failed` persistence on `totals.tools == initial_tools && !log.resumable` so interrupted turns with verified tool receipts remain resumable across consecutive failures.
+   - **`k/k.lock`**: Regenerated and verified via `k lock --locked --offline`.
 
 ## Verification Commands & Observed Results
 
 - **Host environment**: macOS `darwin-arm64`, K toolchain `v0.9.3 (runtime 2cc3ef25422c)`, clang `21.0.0`, Python `3.13` via `uv`.
-- **Lockfile check**:
+- **Live `local/glimmer-1.5-30b` Full Enterprise GA E2E (`tests/e2e/live_model_enterprise_ga_e2e.py`)**:
   ```bash
-  k lock --locked --offline
+  ASTER_LIVE_MODEL="local/glimmer-1.5-30b" \
+    uv run --no-project --python 3.13 python tests/e2e/live_model_enterprise_ga_e2e.py
   ```
-  Result: exit 0 (`K_LOCK_VERIFIED_OK`).
-- **Paired CLI + ACP build & runtime distribution verification**:
-  ```bash
-  GROK_COMMIT=<HEAD> uv run --no-project --python 3.13 python scripts/kact/tui_pair.py <out-dir>
-  ```
-  Result: exit 0; built paired `aster` + `aster-acp`, verified matching `--build-id`, `BUILD_ID`, `SHA256SUMS`, and `pair_runtime.runtime(..., distribution=True)`.
-- **Formal verification (SMT + TLA+)**:
-  ```bash
-  uv run --no-project --python 3.13 python scripts/kact/formal.py --output <formal-out>
-  ```
-  Result: exit 0 — **306 SMT obligations verified and replayed, 257,336 TLA+ states in 14 bounded models**.
-- **Native-compiled K unit tests**:
-  ```bash
-  k test --build --offline \
-    tests/connectors_test.k tests/core_test.k tests/shell_risk_test.k \
-    tests/download_test.k tests/agent_protocol_test.k tests/permissions_test.k \
-    tests/turn_safety_test.k tests/provider_test.k tests/transport_test.k \
-    tests/stream_test.k
-  ```
-  Result: exit 0 — **61 passed, 0 failed, 0 skipped**.
-- **Enterprise GA soak & verification E2E**:
-  ```bash
-  uv run --no-project --python 3.13 python tests/e2e/enterprise_ga_soak_e2e.py
-  ```
-  Result: exit 0 — **10/10 passed**:
-  - `cli_version_ok`: `true`
-  - `cli_help_ok`: `true`
-  - `cli_powershell_unicode_quote_escaped`: `true` (`$env:PS_TEST = 'safe’’;whoami'`)
-  - `acp_initialize_ok`: `true`
-  - `quota_429_fast_fail_under_3s`: `true` (`0.02s`)
-  - `transient_429_recovers`: `true`
-  - `soak_24_concurrent_turns_passed`: `true` (`24/24` turns in `0.74s`)
-  - `soak_session_load_ok`: `true`
-  - `soak_rss_bounded_under_256mb`: `true` (`4,864 KB` -> `19,008 KB`)
-  - `real_kimi_03_succeeds_or_fast_fails_quota`: `true` (`0.51s` fast-fail on exhausted quota)
-  - Lingering test process check: `ALL_CLEAN_ZERO_REMAINING`.
+  Result: exit 0 — **17/17 passed in 1m29s**:
+  - `cli_headless_json_ok`: `true`
+  - `cli_headless_streaming_json_ok`: `true` (NDJSON token-by-token streaming + `end_turn`)
+  - `cli_headless_resume_recall_ok`: `true` (cross-process `--resume` exact code recall)
+  - `long_12_turn_manifest_all_passed`: `true` (**12/12 turns**, 3 file reads, **2 full `aster-acp` restarts** via `session/load` in `49.42s`, 0 failed turns)
+  - `long_12_turn_2_restarts_ok`: `true`
+  - `coding_task_end_turn`: `true` (autonomous 6-tool chain in `9.87s`: inspect → failing `unittest` → fix `calc.py` → add `test_full_discount` → re-run `unittest` → write `REPORT.md`)
+  - `coding_task_unittest_passes_independently`: `true` (`Ran 3 tests ... OK`)
+  - `coding_task_added_regression_test`: `true`
+  - `coding_task_wrote_report_md`: `true`
+  - `coding_task_multi_tool_chain`: `true` (6 tool calls)
+  - `perm_default_approve_ok`: `true` (`default` mode `session/request_permission` → `allow-once` → `approved.txt` written)
+  - `perm_default_reject_ok`: `true` (`default` mode `session/request_permission` → `reject-once` → `rejected.txt` absent)
+  - `security_yolo_blocks_outside_read`: `true` (YOLO hard-denied out-of-workspace secret read; zero leakage)
+  - `slash_commands_live_ok`: `true` (`/history`, `/cost`, `/tools`, `/mcp`, `/memory remember`, `/memory list`, `/clear`)
+  - `ktui_live_startup_ok`, `ktui_live_model_reply_ok`, `ktui_live_clean_exit_ok`: `true` (live pure-K TUI `--fullscreen` over PTY streaming `TUI_LIVE_PASS` and restoring terminal attributes on `/exit`)
+- **KAct 100-Turn Long Session & Interruption Recovery (`scripts/kact/test_k_long_session.py`)**:
+  - Result: exit 0 — **100/100 turns**, 10 reads, 5 reloads, turn-60 interruption resumed cleanly without re-reading `bonus.txt`.
+- **Enterprise GA Soak & Quota Fast-Fail E2E (`tests/e2e/enterprise_ga_soak_e2e.py`)**:
+  - Result: exit 0 — **10/10 passed** (HTTP 429 quota fast-fail `0.03s`, transient 429 recovery, 8-session / 24-turn concurrent soak in `0.75s`, RSS `4.9 MB -> 19.3 MB`, PowerShell U+2019 escaping).
+- **Formal Verification (`scripts/kact/formal.py`)**:
+  - Result: exit 0 — **306 SMT obligations verified and replayed, 257,336 TLA+ states in 14 bounded models**.
+- **Native-Compiled K Unit Tests (`k test --build --offline`)**:
+  - Core suite: **61/61 passed**; `tests/transport_test.k`: **3/3 passed**; `k lock --locked --offline`: exit 0.
+- **GitHub Actions CI**:
+  - `Cross-platform text`: **3/3 `success`**; `Qualify aster-cli`: **`success`** (`shipped_tui_e2e` 66/66, `tui_913_hermetic` 15/15, `unattended_resilience_e2e` 5/5, `scripts/kact` 822/822); `Qualify aster`: `Core/ACP` (macOS/Ubuntu/Windows) and `K ACP native transport` (all 4 platforms) **`success`**; `Pure K native archive qualification`: `win32-x64`, `linux-x64`, `linux-x64-musl`, `linux-arm64`, `linux-arm64-musl` **`success`**.
 
 ## Explicitly Not Claimed
 
-- Local native runtime execution on Linux (`x64`/`arm64`, glibc/musl) and Windows (`x64`) was not executed directly on this macOS host; cross-target packaging and lockfile integrity are verified via GitHub Actions CI (`Pure K native archive qualification`, `Qualify aster-cli`, `Qualify aster`, `Cross-platform text`, `Rust`).
-- Multi-hour endurance soak beyond the 8-session / 24-turn concurrent burst and live non-quota-exhausted `kimi-03/k3.2-flash` multi-turn completion (blocked externally by current API key billing quota) are not claimed here.
+- Live multi-turn inference against `kimi-03/k3.2-flash` was externally blocked by provider billing quota (`HTTP 429 exceeded_current_quota_error`); per user authorization, full live-model E2E verification was completed against `~/.aster/config.acl`'s `local/glimmer-1.5-30b`.
+- Native runtime execution on Linux/Windows hosts was verified via GitHub Actions CI rather than executed directly on this macOS host.

@@ -82,6 +82,40 @@ fn responses_input(out: u8[>..]&, history: const u8[:]) -> bool {
     return true;
 }
 
+fn ipv4_octet(s: const u8[:], pos: i64&) -> i64 {
+    if pos >= s.len || s[pos] < '0' || s[pos] > '9' { return -1; }
+    var val = 0;
+    var digits = 0;
+    while pos < s.len && s[pos] >= '0' && s[pos] <= '9' {
+        if digits > 0 && val == 0 { return -1; }
+        val = val * 10 + (s[pos] - '0');
+        if val > 255 { return -1; }
+        pos++;
+        digits++;
+    }
+    return val;
+}
+
+// Allow loopback and explicitly configured RFC1918 LAN IPv4 provider hosts
+// (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16) while keeping DNS-rebinding
+// protection on public hostnames and blocking link-local metadata (169.254.0.0/16).
+fn private_lan_host(host: const u8[:]) -> bool {
+    if host == "127.0.0.1" || host == "localhost" || host == "::1" { return true; }
+    var p = 0;
+    let a = ipv4_octet(host, p);
+    if a < 0 || p >= host.len || host[p] != '.' { return false; }
+    p++;
+    let b = ipv4_octet(host, p);
+    if b < 0 || p >= host.len || host[p] != '.' { return false; }
+    p++;
+    let c = ipv4_octet(host, p);
+    if c < 0 || p >= host.len || host[p] != '.' { return false; }
+    p++;
+    let d = ipv4_octet(host, p);
+    if d < 0 || p != host.len { return false; }
+    return a == 10 || (a == 172 && b >= 16 && b <= 31) || (a == 192 && b == 168);
+}
+
 fn endpoint(req: http::Request&, run: const agent::Run&, p: const config::Provider&, protocol: const u8[:], streaming: bool) -> bool {
     let anthropic = protocol == "anthropic";
     let gemini = protocol == "gemini";
@@ -94,7 +128,7 @@ fn endpoint(req: http::Request&, run: const agent::Run&, p: const config::Provid
     }
     var target = http::ParsedUrl { .. };
     if !http::parse_url(req.url, target) { return false; }
-    req.allow_private = target.host[..] == "127.0.0.1" || target.host[..] == "localhost" || target.host[..] == "::1";
+    req.allow_private = private_lan_host(target.host[..]);
     req.headers.append("Content-Type: application/json\r\nAccept: ");
     req.headers.append(if streaming { "text/event-stream\r\n" } else { "application/json\r\n" });
     let headers = config::request_headers(p, run.model, run.session);

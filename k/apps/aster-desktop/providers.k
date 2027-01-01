@@ -42,7 +42,7 @@ fn probe(input: const u8[:], out: u8[>..]&) -> const u8[:] {
     }
     var target = http::ParsedUrl { .. };
     if !http::parse_url(req.url, target) { return "invalid"; }
-    req.allow_private = target.host[..] == "localhost" || target.host[..] == "127.0.0.1" || target.host[..] == "::1";
+    req.allow_private = model::private_lan_host(target.host[..]);
     if !target.is_https && !req.allow_private { return "invalid"; }
     req.headers.append("Accept: application/json\r\n");
     if protocol == "anthropic" { format(req.headers, "anthropic-version: 2023-06-01\r\nx-api-key: ", key, "\r\n"); }
