@@ -604,8 +604,8 @@ fn drive_inner(run: const Run&, log: effects::Journal&, history: u8[>..]&, total
                 if sync::cancel_token_is_canceled(run.cancel) { return "cancelled"; }
             }
             // Keep provider bodies out of both the transcript and the next model request.
-            // Preserve interruptedTurnResumable when tool calls already ran in this turn.
-            if !run.unattended && totals.tools == initial_tools && totals.last_status >= 400 && totals.last_status <= 599 &&
+            // Preserve interruptedTurnResumable when the journal already holds resumable progress.
+            if !run.unattended && totals.tools == initial_tools && !log.resumable && totals.last_status >= 400 && totals.last_status <= 599 &&
                 !effects::append(log, "model.failed", str("failure:", log.seq + 1), "",
                     str("{\"http_status\":", totals.last_status, "}")) {
                 error.clear();
