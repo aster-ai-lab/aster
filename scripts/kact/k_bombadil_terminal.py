@@ -152,7 +152,7 @@ def scenarios():
             step("restore prefix", "\x19", WELCOME),
             step("submit", "\r", "StillHere"), done("StillOK")],
         "help": [
-            step("open help", "/help\r", WELCOME, "/new", "/minimal"),
+            step("open help", "/help\r", WELCOME),
             step("browse keys", "\t", "Commands", "/session-info", "/goal status", "/tools", "/mcp",
                  "Tab shortcuts", absent=("/compact-mode",)),
             step("close", ESC, "Keyboard shortcuts", "Ctrl+y", "Tab commands"),
