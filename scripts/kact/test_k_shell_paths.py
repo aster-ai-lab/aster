@@ -30,7 +30,9 @@ class ShellPaths(unittest.TestCase):
             self.peer = self.enterContext(Peer(binary, root, flags=["--always-approve"], acl=acl))
 
     def check_shell(self, name, command, **kwargs):
-        row = execute(self.peer, self.server, Spec(name, "bash", {"command": command}, **kwargs), True)
+        # Inherit --always-approve. The generic replay helper requests default posture for new sessions.
+        sid = self.peer.rpc("session/new", dict(cwd=str(self.peer.workspace), mcpServers=[]))["result"]["sessionId"]
+        row = execute(self.peer, self.server, Spec(name, "bash", {"command": command}, **kwargs), True, sid=sid)
         self.assertTrue(row["ok"], row)
 
     def test_inline_review_is_never_remembered(self):

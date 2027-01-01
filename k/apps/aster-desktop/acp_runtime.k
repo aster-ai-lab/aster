@@ -755,9 +755,10 @@ fn wire_posture(mode: const u8[:]) -> const u8[:] {
     return "default";
 }
 
-fn build_session_meta(load: bool, model: const u8[:], mode: const u8[:], new_sid: const u8[:] = "") -> u8[>..] {
+fn build_session_meta(load: bool, model: const u8[:], mode: const u8[:], new_sid: const u8[:] = "", require_mcp: bool = false) -> u8[>..] {
     var out = str("{");
     if load { out.append("\"noReplay\":true,"); }
+    if require_mcp { out.append("\"aster/requireAllMcpServers\":true,"); }
     let posture = wire_posture(mode);
     format(out, "\"permissionPosture\":", value::quoted(posture)[..]);
     if !load && new_sid.len > 0 {
@@ -778,7 +779,7 @@ fn drive_initialized_peer(peer: rpc::Peer&, slot: i64, cwd: const u8[:], initial
     var req_id: i64 = 2;
     var resp: u8[>..] = [];
     var pipelined_prompt_id: i64 = 0;
-    let new_meta = build_session_meta(false, model, mode, if new_session { initial_session_id } else { "" });
+    let new_meta = build_session_meta(false, model, mode, if new_session { initial_session_id } else { "" }, servers.len > 0);
     if new_session {
         let create = str("{\"jsonrpc\":\"2.0\",\"id\":", req_id, ",\"method\":\"session/new\",\"params\":{\"cwd\":",
             value::quoted(cwd)[..], ",\"mcpServers\":", if servers.len > 0 { servers } else { "[]" }, ",\"_meta\":", new_meta[..], "}}");
