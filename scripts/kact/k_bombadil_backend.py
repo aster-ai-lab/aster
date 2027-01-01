@@ -131,8 +131,14 @@ def trial(engine, folder, binary, domain, n, audit, original=None):
             command.extend(["--reproduce", original / f"{n}.trace"])
         entry = HERE if domain == "effects" else quality.DRIVER
         command.extend(["--", sys.executable, "-B", entry, domain, binary, folder / f"{n}.json"])
-        with (folder / f"{n}.log").open("xb") as log:
-            subprocess.run(command, stdout=log, stderr=subprocess.STDOUT, timeout=500, check=True)
+        log_path = folder / f"{n}.log"
+        with log_path.open("xb") as log:
+            try:
+                subprocess.run(command, stdout=log, stderr=subprocess.STDOUT, timeout=500, check=True)
+            except subprocess.CalledProcessError:
+                tail = log_path.read_bytes()[-8192:].decode("utf-8", errors="replace")
+                print(f"=== Bombadil {domain} run {n} log tail ===\n{tail}", file=sys.stderr, flush=True)
+                raise
     checked = quality.check_run(folder, domain, binary, n, engine)
     if original:
         require(read(folder / f"{n}.json") == read(original / f"{n}.json"), "reproduction order mismatch")
@@ -173,8 +179,14 @@ def sdk_matrix(engine, sdk, folder, audit):
                        "--time-limit", "420s", "--output-path", replay / f"{n}.trace",
                        "--reproduce", folder / f"{n}.trace", "--", sys.executable, "-B", sdk_checks.__file__,
                        "--probe", sdk, "--out", folder, "--drive", replay / f"{n}.json", "--compiler", compiler]
-            with (replay / f"{n}.log").open("xb") as log:
-                subprocess.run(command, stdout=log, stderr=subprocess.STDOUT, timeout=500, check=True)
+            log_path = replay / f"{n}.log"
+            with log_path.open("xb") as log:
+                try:
+                    subprocess.run(command, stdout=log, stderr=subprocess.STDOUT, timeout=500, check=True)
+                except subprocess.CalledProcessError:
+                    tail = log_path.read_bytes()[-8192:].decode("utf-8", errors="replace")
+                    print(f"=== Bombadil sdk-checks replay {n} log tail ===\n{tail}", file=sys.stderr, flush=True)
+                    raise
         runs.append(sdk_checks.inspect(engine, replay, n, original))
         # Fresh SDK challenges have different payload digests. Match the exact action order.
         require(read(replay / f"{n}.json")["passed"] == read(folder / f"{n}.json")["passed"],
