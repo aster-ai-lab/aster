@@ -238,20 +238,12 @@ fn full_read(bytes: const u8[:], output: const u8[:]) -> bool {
     return output[raw..] == "[End of file: no final newline.]\n";
 }
 
-fn read_report(run: const agent::Run&, log: effects::Journal&, args: const u8[:], output: const u8[:]) -> u8[>..] {
-    if !run.continuation || run.client_read || log.incomplete || log.entries.len > 0 || log.changed ||
-        log.previous.len != 0 || output.len == 0 { return str(""); }
-    var nodes: json::Node[>..] = [];
-    var strings: u8[>..] = [];
-    let data, issue = json::parse(args, nodes, strings);
-    let name = str(value::text(data, "file_path"));
-    if issue.len > 0 || name.len == 0 || name.len > log.checked_read.cap || json::member(data, "files") ||
-        (json::member(data, "offset") && value::number(data, "offset", -1) != 0) ||
-        (json::member(data, "byte_offset") && value::number(data, "byte_offset", -1) != 0) { return str(""); }
+fn verify_read_entry(run: const agent::Run&, log: effects::Journal&, name: const u8[:], segment: const u8[:]) -> u8[>..] {
+    if name.len == 0 || name.len > log.checked_read.cap { return str(""); }
     var file: u8[>..] = [];
     var bytes: u8[>..] = [];
     if !tools::resolve_for(run, name, false, file) || !store::read_bounded(file, 1048576, bytes) ||
-        !tools::valid_text(bytes) || !full_read(bytes, output) { return str(""); }
+        !tools::valid_text(bytes) || !full_read(bytes, segment) { return str(""); }
     var digest: u8[>..] = [];
     crypto::sha256_hex(bytes, digest);
     log.checked_read.clear();
@@ -262,6 +254,61 @@ fn read_report(run: const agent::Run&, log: effects::Journal&, args: const u8[:]
         ",\"status\":\"passed\",\"checks\":[{\"id\":\"source-content\",\"kind\":\"disk_content\",",
         "\"description\":\"All numbered source lines match the independent file read.\",\"status\":\"passed\",",
         "\"required\":true,\"evidence_uris\":[\"sha256:", digest[..], "\"]}]}");
+}
+
+fn batch_segment(output: const u8[:], display_path: const u8[:]) -> u8[>..] {
+    let heading = str("=== ", display_path, " ===\n");
+    var start = -1;
+    if starts_with(output, heading[..]) { start = heading.len; }
+    else {
+        let marker = str("\n\n", heading[..]);
+        let pos = find(output, marker[..]);
+        if pos >= 0 { start = pos + marker.len; }
+    }
+    if start < 0 || start >= output.len { return str(""); }
+    let rest = output[start..];
+    var end = rest.len;
+    for boundary in ["\n\n=== ", "\n\n(Complete:", "\n\n(Partial:"] {
+        let idx = find(rest, boundary);
+        if idx >= 0 && idx < end { end = idx; }
+    }
+    return str(rest[..end], "\n");
+}
+
+fn read_report(run: const agent::Run&, log: effects::Journal&, args: const u8[:], output: const u8[:]) -> u8[>..] {
+    if !run.continuation || run.client_read || log.incomplete || log.entries.len > 0 || log.changed ||
+        log.previous.len != 0 || output.len == 0 { return str(""); }
+    var nodes: json::Node[>..] = [];
+    var strings: u8[>..] = [];
+    let data, issue = json::parse(args, nodes, strings);
+    if issue.len > 0 { return str(""); }
+    let name = str(value::text(data, "file_path"));
+    let files = json::member(data, "files");
+    if files {
+        if name.len > 0 || !value::is_array(files) { return str(""); }
+        var verified: u8[>..] = [];
+        json::each(files) { item =>
+            let raw_path = value::text(item, "path");
+            if verified.len == 0 && raw_path.len > 0 &&
+                !(json::member(item, "offset") && value::number(item, "offset", -1) != 0) &&
+                !(json::member(item, "byte_offset") && value::number(item, "byte_offset", -1) != 0) {
+                var resolved: u8[>..] = [];
+                if tools::resolve_for(run, raw_path, false, resolved) {
+                    let shown = tools::display(run, resolved);
+                    let seg = batch_segment(output, shown);
+                    if seg.len > 0 {
+                        let rep = verify_read_entry(run, log, raw_path, seg);
+                        if rep.len > 0 { verified.append(rep[..]); }
+                    }
+                }
+            }
+        }
+        return verified;
+    }
+    if name.len == 0 || name.len > log.checked_read.cap ||
+        (json::member(data, "offset") && value::number(data, "offset", -1) != 0) ||
+        (json::member(data, "byte_offset") && value::number(data, "byte_offset", -1) != 0) { return str(""); }
+    return verify_read_entry(run, log, name, output);
 }
 
 fn ready(run: const agent::Run&, log: const effects::Journal&) -> bool {

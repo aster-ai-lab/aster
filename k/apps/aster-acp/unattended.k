@@ -112,7 +112,9 @@ fn write_terminal(server: const Server&, session: const Session&, event: const a
         "\",\"terminalEvent\":true,\"exitCode\":", if success { 0 } else { 1 }, ",\"durationMs\":", (clock_ns() - session.started) / 1000000,
         ",\"turns\":", usage.calls, ",\"toolCalls\":", usage.tools, ",\"successfulToolCalls\":", usage.successes,
         ",\"artifactEvidenceCount\":", usage.evidence, ",\"errorCount\":", usage.errors + (if success { 0 } else { 1 }),
-        ",\"gateContinuationCount\":", usage.continuations, ",\"hostGateBindCount\":", usage.binds);
+        ",\"gateContinuationCount\":", usage.continuations, ",\"hostGateBindCount\":", usage.binds,
+        ",\"inputTokens\":", usage.input, ",\"outputTokens\":", usage.output,
+        ",\"cachedReadTokens\":", usage.cached, ",\"totalTokens\":", usage.input + usage.output);
     if status >= 400 { format(record, ",\"provider\":", value::quoted(provider)[..], ",\"providerStatus\":", status); }
     if detail.len > 0 { format(record, ",\"lastError\":", value::quoted(detail)[..]); }
     record.append("}\n");

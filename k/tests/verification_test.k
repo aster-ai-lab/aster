@@ -122,6 +122,15 @@ fn test_read_goal_attestation_reopens_source_and_rejects_stale_receipts() {
     assert(write_file(path, "edited\n"));
     assert(!verification::ready(run, log));
     assert(verification::read_report(run, log, args, output).len == 0);
+
+    // Multi-file batch read produces a verified disk-content receipt when complete.
+    assert(write_file(path, "note\n"));
+    let batch_args = """{"files":[{"path":"notes"}]}""";
+    let batch_output = "=== notes ===\n     1\tnote\n[End of file: final line ending is LF.]\n\n(Complete: all 1 file(s) processed.)";
+    assert(verification::read_report(run, log, batch_args, batch_output).len > 0);
+    assert(verification::ready(run, log));
+    assert(write_file(path, "mutated\n"));
+    assert(!verification::ready(run, log));
 }
 
 fn test_verifier_writes_are_covered_by_the_same_trusted_contract() {

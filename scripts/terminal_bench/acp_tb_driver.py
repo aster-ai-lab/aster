@@ -252,7 +252,15 @@ def main() -> int:
         record_event("initialize", init)
         print(f"[init] {json.dumps((init or {}).get('agentInfo'), ensure_ascii=False)}", flush=True)
 
-        session = request("session/new", {"cwd": args.cwd, "mcpServers": []}, timeout=60.0)
+        session = request(
+            "session/new",
+            {
+                "cwd": args.cwd,
+                "mcpServers": [],
+                "_meta": {"asterHost": {"completionAttestation": "disk_content"}},
+            },
+            timeout=60.0,
+        )
         record_event("session_new", session)
         session_id = (session or {}).get("sessionId")
         if not session_id:

@@ -36,6 +36,7 @@ export ASTER_CONFIG="$CONFIG"
 export PYTHONPATH="$ROOT/scripts/terminal_bench${PYTHONPATH:+:$PYTHONPATH}"
 export ASTER_TERMINAL_BENCH_MAX_EXECUTION_MS="${ASTER_TERMINAL_BENCH_MAX_EXECUTION_MS:-28800000}"
 export ASTER_LLM_STREAM_IDLE_TIMEOUT_MS="${ASTER_LLM_STREAM_IDLE_TIMEOUT_MS:-120000}"
+export ASTER_ACP_GOAL_CONTINUATION="${ASTER_ACP_GOAL_CONTINUATION:-0}"
 
 if ! python3 "$ROOT/scripts/harbor/ensure_logs_trust_patch.py" >/dev/null; then
   echo "warning: ensure_logs_trust_patch.py failed; separate verifiers may not score" >&2
