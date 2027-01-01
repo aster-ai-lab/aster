@@ -246,6 +246,8 @@ class Terminal:
     def start(self, resume="", *, model="mock/gpt", options=()):
         before = self.sessions()
         argv = [self.pair / "aster", "--fullscreen", *options]
+        if "--permission-mode" not in options and "--yolo" not in options:
+            argv[1:1] = ["--permission-mode", "default"]
         if resume:
             argv.extend(["--resume", resume])
         self.proc = subprocess.Popen(argv, cwd=self.work, env=self.env, start_new_session=True,

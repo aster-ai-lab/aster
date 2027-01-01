@@ -378,7 +378,7 @@ def run(binary, pair, plan, case, target, limit, hold):
         cmd = [binary, "terminal", "test", "--time-limit", f"{limit}s", "--exit-on-violation",
                "--columns", "129", "--rows", "37", "--quiescence-timeout-ms", "20",
                "--output-path", trace, "--specification", spec,
-               "--", pair / "aster", "--fullscreen", "--model", "local/fixture"]
+               "--", pair / "aster", "--permission-mode", "default", "--fullscreen", "--model", "local/fixture"]
         proc = subprocess.Popen(cmd, env=env, cwd=server.work, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                 stderr=subprocess.DEVNULL, start_new_session=True)
         found = False
