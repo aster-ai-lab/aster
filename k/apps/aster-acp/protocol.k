@@ -17,7 +17,7 @@ import aster_core.recurring;
 import aster_core.workflow;
 import .connections;
 
-const ACP_VERSION = "9.5.3";
+const ACP_VERSION = "9.5.4";
 
 struct Session {
     circuit: breaker::Scope = breaker::Scope { .. },
@@ -386,7 +386,9 @@ fn initialize(server: Server&, cat: const config::Catalog&, id: const u8[:], par
         send_result(id, shellrpc::initialize(cat, server.workspace, server.effort));
         return;
     }
-    var result = str("""{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"promptCapabilities":{"image":true,"audio":false,"embeddedContext":false},"mcpCapabilities":{"http":false,"sse":false},"sessionCapabilities":{},"auth":{}},"authMethods":[],"_meta":{"grokShell":false,"asterCode":true,"sessionModelSelection":true,"sessionResumeModelSelection":true,"agentVersion":""");
+    var result = str("""{"protocolVersion":1,"agentInfo":{"name":"aster-acp","version":""");
+    json::format_string(result, ACP_VERSION);
+    result.append("""},"agentCapabilities":{"loadSession":true,"promptCapabilities":{"image":true,"audio":false,"embeddedContext":false},"mcpCapabilities":{"http":false,"sse":false},"sessionCapabilities":{},"auth":{}},"authMethods":[],"_meta":{"grokShell":false,"asterCode":true,"sessionModelSelection":true,"sessionResumeModelSelection":true,"agentVersion":""");
     json::format_string(result, ACP_VERSION);
     result.append(",\"cancelRewind\":false,\"sessionRecap\":false,\"aster/sessionPrefixFork\":true,\"aster/scopeTree\":true,\"feedbackTraceOffer\":false");
     if accepts_btw { result.append(",\"aster/btw\":true"); }

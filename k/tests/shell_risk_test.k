@@ -138,3 +138,32 @@ fn test_heredoc_and_quoted_substitution_bypasses_are_blocked() {
     }
     assert(shell_risk::refusal("echo '$(rm -rf /)'").len == 0);
 }
+
+fn test_workspace_subdir_cleanup_long_flags_and_readonly_proc_globs() {
+    // D3: Static workspace-internal subdirectories are bounded cleanup targets,
+    // while the workspace root itself, globs, and parent traversals remain blocked.
+    assert(shell_risk::refusal("rm -rf /app/__pycache__ && ls -la /app", 0, "/app").len == 0);
+    assert(shell_risk::refusal("rm -rf /app/build/cache", 0, "/app").len == 0);
+    assert(shell_risk::refusal("rm -rf /var/folders/ws/__pycache__", 0, "/private/var/folders/ws").len == 0);
+    assert(shell_risk::refusal("rm -rf /var/folders/ws", 0, "/private/var/folders/ws").len > 0);
+    assert(shell_risk::refusal("rm -rf /app", 0, "/app").len > 0);
+    assert(shell_risk::refusal("rm -rf /app/", 0, "/app").len > 0);
+    assert(shell_risk::refusal("rm -rf /app/*", 0, "/app").len > 0);
+    assert(shell_risk::refusal("rm -rf /app/../etc", 0, "/app").len > 0);
+    assert(shell_risk::refusal("rm -rf /tmp/other", 0, "/app").len > 0);
+
+    // D4: Long interpreter flags containing 'c' are not inline `-c` code,
+    // while `-c` still triggers inline_code review.
+    assert(shell_risk::refusal("node --check app.js").len == 0);
+    assert(shell_risk::refusal("python3 --check-hash-based-pycs default -m py_compile app.py").len == 0);
+    assert(shell_risk::refusal("python3 -c 'print(1)'").len > 0);
+
+    // D5: Read-only tools may glob non-sensitive absolute paths (e.g. /proc),
+    // and workspace-internal globs are not catastrophic_operation, while
+    // external non-readonly globs remain blocked.
+    assert(shell_risk::refusal("grep -l verify /proc/[0-9]*/cmdline").len == 0);
+    var review = false;
+    assert(shell_risk::inspect("python3 -m pytest /app/tests/*.py", review, 0, "/app").len == 0);
+    assert(shell_risk::refusal("cat /tmp/*.txt", 0, "/app").len > 0);
+    assert(shell_risk::refusal("grep token /etc/*.env", 0, "/app").len > 0);
+}

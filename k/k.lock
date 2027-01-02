@@ -1,5 +1,5 @@
 KLOCK	1
-project	aster_acp	.	9.5.3	b3bda172ade2dd86d5c4fd106c7c34a718ad8c1a9e3f5101eb8f86195d36e16c
+project	aster_acp	.	9.5.4	5d3837ef7016e43ff725c4c6653cbe108452837a79dabd95150cfe6811102ca9
 path	aster_js	packages/aster_js			3e6f0386372faa4f9703e76997c52fb0aefccef30a2d9fa63464a7b50e9bf8db	
 path	aster_json	packages/aster_json			5f01c9fd20cb1b9228eee0e2537366a15edda70f5b5cf85ac9f2b847e190afaa	
 path	aster_packages	packages/aster_packages			3243fd568d8c9c031b02d1cf2f326bbdc07a518bf47147709176188d88f70e28	
@@ -14,7 +14,7 @@ path	aster_web	packages/aster_web			c9db94246bdabc0595e15129dfa5942e5360c428104b
 path	aster_office	packages/aster_office			df464c906e9bb901d9742d538b253cc5abc7b21919ca4a6a0807710feb8bd51f	
 path	aster_vec	packages/aster_vec			6fb0a6e873b6667a5b1aabbeac23b338a6434356dedd237f8a6d591432280310	
 path	aster_embedding	packages/aster_embedding			8d4d3eb787d8269e84a774865b7947aedf0f473e467801ca02e1421f3cc21039	
-path	aster_core	packages/aster_core			27e423f7e1e5408cec5ba28e1e26c7e7b453e53c4e0c58b69a416803840eb736	
+path	aster_core	packages/aster_core			076bdf687d2b23d36330d73c2e745f3bdf7f0ff28878aaa395ca0d8ffc4d3923	
 path	aster_moli	packages/aster_moli			2bc09af5d5ab6094839370ea40637f7267f81b2d40864187a073acec3a29fbc0	
 path	aster_sdk	packages/aster_sdk			8324815eaa56156640b3bb3b0b91b09266c27197cb526b6c8e8cd01511321ae5	
 path	aster_release	packages/aster_release			25804c5a30350346c2b1f46b33ec7e866854d4d9d65684bffd238b246f299955	
@@ -38,4 +38,4 @@ edge	0	16	run
 edge	0	17	run	
 edge	0	18	run	
 edge	0	19	run	
-checksum	7b4eb8c17f694623a064b0042183b0b546599aaae60098bcc7587d1cb4671ba9
+checksum	098ac450f3154b3b08e35cc1b258a5db0e5b36182c8e5b711ad8d15a5a258638

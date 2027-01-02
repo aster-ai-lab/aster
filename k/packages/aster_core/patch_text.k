@@ -29,6 +29,81 @@ fn span(word: const u8[:], prefix: u8, offset: i64&, count: i64&) -> bool {
     return true;
 }
 
+fn is_context_header(line: const u8[:]) -> bool {
+    if line == "@@" { return true; }
+    return starts_with(line, "@@ ") && find(line[2..], "@@") < 0;
+}
+
+fn next_line(data: const u8[:], pos: i64, limit: i64&) -> i64 {
+    limit = line_end(data, pos);
+    return min(data.len, limit + 1);
+}
+
+// Resolve a context-only hunk header (`@@` or `@@ <section>`) by finding a
+// single exact forward match of its context/removal lines in `source`.
+fn resolve_context_hunk(source: const u8[:], input_at: i64, old: i64, produced: i64,
+                        patch: const u8[:], body_start: i64, h: Hunk&, error: u8[>..]&) -> bool {
+    var remove = 0;
+    var add = 0;
+    var needle: u8[>..] = [];
+    var scan = body_start;
+    while scan < patch.len {
+        var end = 0;
+        let next = next_line(patch, scan, end);
+        let line = patch[scan..end];
+        if starts_with(line, "@@") { break; }
+        scan = next;
+        if line == "\\ No newline at end of file" { continue; }
+        if line.len == 0 || (line[0] != '+' && line[0] != '-' && line[0] != ' ') {
+            error.append("Expected a context, removal, or addition line");
+            return false;
+        }
+        if line[0] != '+' {
+            if remove > 0 { needle.push('\n'); }
+            needle.append(line[1..]);
+            remove++;
+        }
+        if line[0] != '-' { add++; }
+    }
+    if remove == 0 {
+        error.append("Context-only hunk requires context or removal lines");
+        return false;
+    }
+    // Build line-start offsets for the remaining source from `input_at`.
+    var starts: i64[>..] = [];
+    var ends: i64[>..] = [];
+    var pos = input_at;
+    while pos < source.len {
+        var end = 0;
+        let next = next_line(source, pos, end);
+        starts.push(pos);
+        ends.push(end);
+        pos = next;
+    }
+    var hits = 0;
+    var matched_idx = -1;
+    if starts.len >= remove {
+        for i in starts.len - remove + 1 {
+            let candidate = source[starts[i]..ends[i + remove - 1]];
+            if candidate == needle[..] {
+                hits++;
+                matched_idx = i;
+                if hits > 1 { break; }
+            }
+        }
+    }
+    if hits == 0 {
+        error.append("Context-only hunk did not match source");
+        return false;
+    }
+    if hits > 1 {
+        error.append("Ambiguous context-only hunk; provide @@ -old,count +new,count @@ line numbers");
+        return false;
+    }
+    h = Hunk { old: old + matched_idx, fresh: produced + matched_idx, remove: remove, add: add, .. };
+    return true;
+}
+
 fn header(line: const u8[:], h: Hunk&) -> bool {
     if !starts_with(line, "@@") { return false; }
     let end = find(line[2..], "@@");
@@ -82,7 +157,11 @@ fn apply(original: const u8[:], diff: const u8[:], out: u8[>..]&, error: u8[>..]
                 error.append("Hunk count or end-of-file mismatch");
                 return false;
             }
-            if !header(line, h) || h.old < old || h.old > source.len {
+            if is_context_header(line) {
+                if !resolve_context_hunk(source, input_at, old, produced, patch, cursor, h, error) {
+                    return false;
+                }
+            } else if !header(line, h) || h.old < old || h.old > source.len {
                 error.append("Invalid or overlapping hunk range");
                 return false;
             }

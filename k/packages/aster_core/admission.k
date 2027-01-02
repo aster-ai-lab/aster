@@ -44,9 +44,11 @@ fn add_user(history: u8[>..]&, message: const u8[:]) {
 
 fn bind(run: const agent::Run&, gate: Gate&, log: effects::Journal&, totals: agent::Usage&, next: u8[>..]&, error: u8[>..]&) -> bool {
     let digest = effects::cut(log.observations);
-    if totals.binds >= 8 || find(gate.digests[..], digest[..]) >= 0 {
-        error.append("Repeated or excessive host admission digest");
-        return false;
+    // Bound verification nudges and stop cleanly instead of aborting the session
+    // with a fatal error when the digest repeats or the bind budget is reached.
+    if totals.binds >= 3 || find(gate.digests[..], digest[..]) >= 0 {
+        next.clear();
+        return true;
     }
     gate.digests.append(digest[..]);
     gate.digests.push('\n');
@@ -59,7 +61,7 @@ fn bind(run: const agent::Run&, gate: Gate&, log: effects::Journal&, totals: age
     let message = str("{\"sessionUpdate\":\"host_gate_bound\",\"turn\":", totals.calls, ",", evidence[1..]);
     agent::post(agent::Event { kind: agent::NOTICE, owner: run.owner, data: message[..], .. });
     format(next, "The host bound admission digest ", digest[..],
-        " to reopen verification. Inspect the changed files against all requirements and prove them with a read-only check. Never treat the bind as proof of success.");
+        " to reopen verification. Inspect the changed files against all requirements and prove them with a read-only check without creating temporary files in the workspace. Never treat the bind as proof of success.");
     return true;
 }
 

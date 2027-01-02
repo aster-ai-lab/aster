@@ -1,6 +1,6 @@
 package {
     name = "aster_acp"
-    version = "9.5.3"
+    version = "9.5.4"
     license = "MIT"
     edition = "2026"
 }

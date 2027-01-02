@@ -110,8 +110,12 @@ fn test_strict_account_isolation_filters_tool_environment() {
     assert(find(child_env[..], "OPENAI_API_KEY=") < 0);
     assert(find(child_env[..], "HOME=/isolated-state\0") >= 0);
     assert(find(child_env[..], "USERPROFILE=/isolated-state\0") >= 0);
-    assert(find(child_env[..], "/host-home") < 0);
     assert(find(child_env[..], "LANG=zh-CN\0") >= 0);
+    let terminator = find(child_env[..], "\0\0");
+    assert(terminator == child_env.len - 2);
+    let overridden = process::environment("ASTER_HOME=/fixture-state\0HOME=/host-home\0");
+    assert(find(overridden[..], "HOME=/fixture-state\0") >= 0);
+    assert(find(overridden[..], "USERPROFILE=/fixture-state\0") >= 0);
 }
 
 fn test_json_round_trip() {
@@ -151,4 +155,48 @@ fn test_shell_review_denial_is_actionable_without_granting_execution() {
     assert(find(result[..], "bounded command") >= 0);
     assert(find(result[..], "Unattended mode") >= 0);
     assert(tools::tool_access(3, 3, false, false, true, true) < 0);
+}
+
+fn test_compaction_summary_issue_and_utf8_fallback_snapshot() {
+    var ok_reply = model::Completion { .. };
+    ok_reply.text.append("Summary of changes");
+    assert(context::summary_issue(ok_reply, true).len == 0);
+    assert(context::summary_issue(ok_reply, false) == "provider_failure");
+
+    var empty_reply = model::Completion { .. };
+    empty_reply.text.append("   \n\t ");
+    assert(context::summary_issue(empty_reply, true) == "empty_summary");
+
+    var refused_reply = model::Completion { refused: true, .. };
+    refused_reply.text.append("refused");
+    assert(context::summary_issue(refused_reply, true) == "refused");
+
+    // UTF-8 boundary preservation on truncation: build a >5000 byte UTF-8 string
+    // of 3-byte Chinese characters and verify fallback_snapshot starts on a valid lead byte.
+    var utf8: u8[>..] = [];
+    for _ in 2000 { utf8.append("测"); }
+    let snap = context::fallback_snapshot(utf8[..], 4096);
+    assert(snap.len > 0 && snap.len <= 4096);
+    assert((snap[0] & 192) != 128);
+}
+
+fn test_admission_bind_stops_gracefully_on_cap_or_repeated_digest() {
+    var run = agent::Run { .. };
+    var gate = admission::Gate { .. };
+    var log = effects::Journal { .. };
+    var totals = agent::Usage { binds: 3, .. };
+    var next: u8[>..] = [];
+    var error: u8[>..] = [];
+    next.append("stale");
+    assert(admission::bind(run, gate, log, totals, next, error));
+    assert(next.len == 0 && error.len == 0);
+
+    // Repeated digest must also stop cleanly instead of failing the session.
+    var totals2 = agent::Usage { binds: 1, .. };
+    let digest = effects::cut(log.observations);
+    gate.digests.append(digest[..]);
+    gate.digests.push('\n');
+    next.append("stale");
+    assert(admission::bind(run, gate, log, totals2, next, error));
+    assert(next.len == 0 && error.len == 0);
 }

@@ -35,6 +35,60 @@ fn broad_target(word: const u8[:]) -> bool {
         contains(word, '$') || contains(word, 96) || starts_with(word, "../") || find(word, "/../") >= 0;
 }
 
+// Strip an active workspace prefix from an absolute path, accepting both the
+// canonical `/private/...` form and its macOS `/var/...` or `/tmp/...` alias.
+fn strip_workspace_prefix(work: const u8[:], word: const u8[:]) -> const u8[:] {
+    if work.len <= 1 || !path::is_abs(work) { return ""; }
+    if word.len > work.len + 1 && starts_with(word, work) && word[work.len] == '/' {
+        return word[work.len + 1..];
+    }
+    if starts_with(work, "/private/") && work.len > 10 {
+        let alias = work[8..];
+        if word.len > alias.len + 1 && starts_with(word, alias) && word[alias.len] == '/' {
+            return word[alias.len + 1..];
+        }
+    }
+    return "";
+}
+
+// Static, non-glob subdirectory strictly beneath the active workspace root
+// (for example `/app/__pycache__` when `work == "/app"`). Never admits the
+// workspace root itself, traversals, globs, or dynamic expansions.
+fn workspace_subdir(work: const u8[:], word: const u8[:]) -> bool {
+    let rest = strip_workspace_prefix(work, word);
+    if rest.len == 0 { return false; }
+    if contains(rest, '$') || contains(rest, 96) || contains(rest, '*') ||
+        contains(rest, '?') || contains(rest, '[') || contains(rest, '{') { return false; }
+    var parts = 0;
+    for part in split(rest, '/') {
+        if part == ".." { return false; }
+        if part.len > 0 && part != "." { parts++; }
+    }
+    return parts > 0;
+}
+
+// Static-prefix glob strictly beneath the active workspace root (for example
+// `/app/tests/*.py` when `work == "/app"`). Rejects hidden segments, traversals,
+// and dynamic expansions.
+fn workspace_glob(work: const u8[:], word: const u8[:]) -> bool {
+    let rest = strip_workspace_prefix(work, word);
+    if rest.len == 0 || contains("?[{", rest[0]) || contains(rest, '$') || contains(rest, 96) ||
+        find(rest, "/.") >= 0 || starts_with(rest, ".") { return false; }
+    for part in split(rest, '/') {
+        if part == ".." { return false; }
+    }
+    return true;
+}
+
+// Read-only commands (`grep`, `rg`, `find`) may scan non-sensitive absolute
+// paths such as `/proc/[0-9]*/cmdline` when free of traversals and hidden globs.
+fn safe_abs_readonly_glob(word: const u8[:]) -> bool {
+    if !starts_with(word, "/") || contains(word, '$') || contains(word, 96) ||
+        find(word, "/.") >= 0 || find(word, "/../") >= 0 || ends_with(word, "/..") ||
+        sensitive(word) { return false; }
+    return true;
+}
+
 fn protected_root(word: const u8[:]) -> bool {
     var source = word;
     let home = starts_with(word, "~") || word == "$HOME" || starts_with(word, "$HOME/") ||
@@ -172,13 +226,13 @@ fn observe(a: Assessment&, inline_code: bool&, word: const u8[:], work: const u8
             a.tree = a.tree || contains(word, 'r') || contains(word, 'R');
             a.force = a.force || contains(word, 'f');
         } else {
-            a.broad = a.broad || (broad_target(word) && !private_cleanup(work, home, word));
+            a.broad = a.broad || (broad_target(word) && !private_cleanup(work, home, word) && !workspace_subdir(work, word));
             a.root = a.root || protected_root(word);
         }
         if a.tree && (a.root || (a.force && (a.broad || a.xargs))) { return "rm -rf with a broad or dynamic target. Ask the user to verify the exact folder and move it to Trash or the Recycle Bin manually. Do not retry through another tool"; }
     } else if a.dd && starts_with(word, "of=") && device(word[3..]) { return "writing to a disk"; }
     else if a.kill && word == "-1" { return "signalling every process"; }
-    else if a.interpreter && starts_with(word, "-") && contains(word, 'c') {
+    else if a.interpreter && !starts_with(word, "--") && starts_with(word, "-") && contains(word[1..], 'c') {
         if a.shell { a.nested = true; }
         else { inline_code = true; }
     }
@@ -196,7 +250,7 @@ fn sensitive(word: const u8[:]) -> bool {
         let part = lower[start..end];
         start = i + 1;
         if part.len == 0 { continue; }
-        if part == ".env" || (starts_with(part, ".env.") && part != ".env.example" && part != ".env.sample") { return true; }
+        if part == ".env" || ends_with(part, ".env") || (starts_with(part, ".env.") && part != ".env.example" && part != ".env.sample") { return true; }
         for protected in [".git-credentials", ".netrc", "_netrc", ".npmrc", ".pypirc", ".bashrc", ".bash_profile",
             ".bash_login", ".bash_logout", ".profile", ".zshrc", ".zprofile", ".zshenv", ".zlogin", ".zlogout",
             ".cshrc", ".tcshrc", ".kshrc", "config.fish", ".gitconfig", ".gitmodules", ".git-credential",
@@ -513,9 +567,9 @@ recursive fn inspect_command(command: const u8[:], review: bool&, inline_code: b
                     }
                     // A lone '[' is the POSIX test command, not a character class.
                     if glob && raw != "[" && !(a.removal && initial && private_cleanup(work, home, word)) {
-                        let local_glob = !broad_target(word) && !(word.len > 0 && contains("?[{", word[0])) && find(word[..], "/.") < 0;
-                        let safe_read_glob = a.listing || a.counting || (a.readonly && local_glob) || (a.source && safe_url_query(word));
-                        if !safe_read_glob && (broad_target(word) || (word.len > 0 && contains("?[{", word[0])) || find(word[..], "/.") >= 0) {
+                        let local_glob = (!broad_target(word) || workspace_glob(work, word)) && !(word.len > 0 && contains("?[{", word[0])) && find(word[..], "/.") < 0;
+                        let safe_read_glob = a.listing || a.counting || (a.readonly && (local_glob || safe_abs_readonly_glob(word))) || (a.source && safe_url_query(word));
+                        if !safe_read_glob && !workspace_glob(work, word) && (broad_target(word) || (word.len > 0 && contains("?[{", word[0])) || find(word[..], "/.") >= 0) {
                             return "wildcard may select an option or an external path";
                         }
                         if !safe_read_glob { review = true; }

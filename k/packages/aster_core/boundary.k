@@ -104,7 +104,7 @@ fn inspect(run: const agent::Run&, name: const u8[:], args: json::Node?, pending
         let command = value::text(args, "command");
         if command.len > 65536 || contains(command, 0) { result.append("Invalid shell command"); return false; }
         var paths: u8[>..] = [];
-        let risk = shell_risk::inspect_command(command, review, inline_code, paths, 0, if run.unattended { run.workspace[..] } else { "" });
+        let risk = shell_risk::inspect_command(command, review, inline_code, paths, 0, run.workspace[..]);
         if risk.len > 0 {
             format(result, "catastrophic_operation: ", risk, ". Requests for approval in chat cannot clear this hard denial. Choose a bounded alternative. execution_started=false.");
             return false;

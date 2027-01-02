@@ -31,6 +31,17 @@ fn test_patch_rejects_invalid_and_ambiguous_changes() {
     patch_case("a\r\nb\n", "@@ -1 +1 @@\n a", "", false);
 }
 
+fn test_patch_context_only_hunk_headers() {
+    // D6: Unique context-only bare `@@` and section `@@ header` hunks apply cleanly.
+    patch_case("import copy\nimport threading\n\ndef run():\n    return 1\n",
+        "--- a/segment_manager.py\n+++ b/segment_manager.py\n@@\n import copy\n import threading\n+import bisect\n@@ def run():\n def run():\n-    return 1\n+    return 2\n",
+        "import copy\nimport threading\nimport bisect\n\ndef run():\n    return 2\n");
+    // Ambiguous or non-matching context-only hunks fail closed.
+    patch_case("x\ny\nx\ny\n", "@@\n x\n-y\n+z\n", "", false);
+    patch_case("a\nb\n", "@@\n missing\n+c\n", "", false);
+    patch_case("a\nb\n", "@@\n+only_add\n", "", false);
+}
+
 fn plan_edit(source: const u8[:], raw: const u8[:], expected: const u8[:], changes: i64) {
     var nodes: json::Node[>..] = [];
     var decoded: u8[>..] = [];

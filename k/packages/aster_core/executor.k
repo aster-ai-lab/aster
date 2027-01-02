@@ -188,9 +188,12 @@ fn authorize(run: const agent::Run&, call: const model::Call&, raw: const u8[:],
     let routine = policy::routine_access(installed, web_read, name == "git" && gitops::automatic(args), network || escalate);
     let effect = if installed { 3 } else if routine { 0 } else { action(name) };
     let hard_denied = denied(run, name, args);
-    // Only a standalone inline-code review may prompt in YOLO. Other shell restrictions still win.
+    // In interactive mode (including interactive YOLO), standalone inline
+    // interpreter code still requests one-time approval. In unattended YOLO
+    // (headless automation/CI/containers), admit it consistently with heredocs.
     let decision = if inline_code && !expansion_review {
-        policy::access(run.mode, 3, hard_denied || run.unattended, false)
+        if run.unattended && run.mode == 3 && !hard_denied { 1 }
+        else { policy::access(run.mode, 3, hard_denied || run.unattended, false) }
     } else { tool_access(run.mode, if network || shell_review { 3 } else { effect },
         hard_denied, grant && !network && !escalate && !shell_review, run.unattended, shell_review) };
     if decision < 0 {
