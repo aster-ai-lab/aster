@@ -12,6 +12,7 @@ const ui = extract(({ grid, cursor, exitStatus }) => {
   return {
     text, rows, columns, exit: exitStatus,
     cursorOK: !cursor.visible || (point.row >= 0 && point.row < rows && point.column >= 0 && point.column < columns),
+    noRawEscapeLeak: !/\x1b\[[0-9;?]*[a-zA-Z]|\[38;2;[0-9;]+m|\[\?1049[hl]|\[200~/.test(text),
     failed: /panicked at|JSON-RPC error|Segmentation fault|fatal error|Traceback \(most recent call last\)/i.test(text),
   };
 });
@@ -20,7 +21,7 @@ let index = 0;
 let quiet = 0;
 export const healthy = always(() => {
   const view = ui.current;
-  return view.cursorOK && !view.failed && (!view.exit || view.exit.code === 0);
+  return view.cursorOK && view.noRawEscapeLeak && !view.failed && (!view.exit || view.exit.code === 0);
 });
 export const completed = eventually(() => index === plan.length && ui.current.exit?.code === 0);
 export const interact = actions(() => {

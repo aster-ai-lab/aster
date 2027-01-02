@@ -1,0 +1,266 @@
+{
+  "passed": 13,
+  "failed": 0,
+  "total": 13,
+  "results": [
+    {
+      "suite": "s1",
+      "case": "s1-welcome-and-resize",
+      "status": "pass",
+      "elapsed_s": 1.22,
+      "detail": {
+        "case": "s1-welcome-and-resize",
+        "states": 16,
+        "steps": [
+          "welcome visible",
+          "hello turn",
+          "resize transcript",
+          "exit after completion"
+        ],
+        "requests": 1
+      }
+    },
+    {
+      "suite": "s1",
+      "case": "s1-themes-dark-light-contrast",
+      "status": "pass",
+      "elapsed_s": 1.16,
+      "detail": {
+        "case": "s1-themes-dark-light-contrast",
+        "states": 19,
+        "steps": [
+          "open theme picker",
+          "pick light theme",
+          "reopen theme",
+          "pick contrast theme",
+          "reopen theme restore dark",
+          "pick dark theme",
+          "exit cleanly"
+        ],
+        "requests": 0
+      }
+    },
+    {
+      "suite": "s2",
+      "case": "s2-chat-editor-unicode-paste",
+      "status": "pass",
+      "elapsed_s": 1.23,
+      "detail": {
+        "case": "s2-chat-editor-unicode-paste",
+        "states": 23,
+        "steps": [
+          "seed draft",
+          "left and backspace",
+          "end",
+          "home",
+          "delete before cursor",
+          "clear",
+          "bracketed paste",
+          "submit once",
+          "exit after completion"
+        ],
+        "requests": 1
+      }
+    },
+    {
+      "suite": "s2",
+      "case": "s2-queue-edit-reorder",
+      "status": "pass",
+      "elapsed_s": 4.23,
+      "detail": {
+        "case": "s2-queue-edit-reorder",
+        "states": 160,
+        "steps": [
+          "start held turn",
+          "queue first",
+          "second",
+          "open queue",
+          "close queue",
+          "pick second",
+          "reorder",
+          "next",
+          "delete",
+          "exit after completion"
+        ],
+        "requests": 2
+      }
+    },
+    {
+      "suite": "s2",
+      "case": "s2-scroll-and-resize",
+      "status": "pass",
+      "elapsed_s": 1.15,
+      "detail": {
+        "case": "s2-scroll-and-resize",
+        "states": 18,
+        "steps": [
+          "request long answer",
+          "page up",
+          "back down",
+          "exit after completion"
+        ],
+        "requests": 1
+      }
+    },
+    {
+      "suite": "s3",
+      "case": "s3-file-picker-at",
+      "status": "pass",
+      "elapsed_s": 1.1,
+      "detail": {
+        "case": "s3-file-picker-at",
+        "states": 16,
+        "steps": [
+          "open @ file picker",
+          "dismiss file picker",
+          "clear draft",
+          "exit cleanly"
+        ],
+        "requests": 0
+      }
+    },
+    {
+      "suite": "s3",
+      "case": "s3-model-picker",
+      "status": "pass",
+      "elapsed_s": 1.16,
+      "detail": {
+        "case": "s3-model-picker",
+        "states": 16,
+        "steps": [
+          "open /model picker",
+          "close model picker",
+          "clear /model draft",
+          "exit cleanly"
+        ],
+        "requests": 0
+      }
+    },
+    {
+      "suite": "s3",
+      "case": "s3-permission-allow-and-reject",
+      "status": "pass",
+      "elapsed_s": 1.25,
+      "detail": {
+        "case": "s3-permission-allow-and-reject",
+        "states": 25,
+        "steps": [
+          "request write",
+          "first",
+          "second",
+          "previous",
+          "advance",
+          "wrap",
+          "reject",
+          "follow up",
+          "exit after completion"
+        ],
+        "requests": 2
+      }
+    },
+    {
+      "suite": "s4",
+      "case": "s4-help-commands-shortcuts",
+      "status": "pass",
+      "elapsed_s": 1.18,
+      "detail": {
+        "case": "s4-help-commands-shortcuts",
+        "states": 17,
+        "steps": [
+          "open /help",
+          "switch to shortcuts",
+          "close help",
+          "exit cleanly"
+        ],
+        "requests": 0
+      }
+    },
+    {
+      "suite": "s4",
+      "case": "s4-settings-and-usage",
+      "status": "pass",
+      "elapsed_s": 1.15,
+      "detail": {
+        "case": "s4-settings-and-usage",
+        "states": 16,
+        "steps": [
+          "open /settings",
+          "close settings",
+          "open /usage",
+          "exit after inline usage"
+        ],
+        "requests": 0
+      }
+    },
+    {
+      "suite": "s4",
+      "case": "s4-doctor-tutorial-guides-release",
+      "status": "pass",
+      "elapsed_s": 1.25,
+      "detail": {
+        "case": "s4-doctor-tutorial-guides-release",
+        "states": 24,
+        "steps": [
+          "open /doctor",
+          "close doctor",
+          "open /tutorial",
+          "close tutorial",
+          "open /guides",
+          "close guides",
+          "open /release-notes",
+          "close release",
+          "exit cleanly"
+        ],
+        "requests": 0
+      }
+    },
+    {
+      "suite": "s4",
+      "case": "s4-panels-plan-providers-roles-privacy-login-feedback",
+      "status": "pass",
+      "elapsed_s": 1.4,
+      "detail": {
+        "case": "s4-panels-plan-providers-roles-privacy-login-feedback",
+        "states": 30,
+        "steps": [
+          "open /view-plan",
+          "close plan",
+          "open /config",
+          "close providers",
+          "open /agents",
+          "close roles",
+          "open /privacy",
+          "close privacy",
+          "open /login",
+          "close login",
+          "open /feedback",
+          "close feedback",
+          "exit cleanly"
+        ],
+        "requests": 0
+      }
+    },
+    {
+      "suite": "s4",
+      "case": "s4-panels-announcements-burst-init-voice-import",
+      "status": "pass",
+      "elapsed_s": 1.27,
+      "detail": {
+        "case": "s4-panels-announcements-burst-init-voice-import",
+        "states": 25,
+        "steps": [
+          "open /announcements",
+          "close announcements",
+          "open /gboom",
+          "close burst",
+          "open /init",
+          "close init",
+          "open /import-claude",
+          "close import-claude",
+          "exit cleanly"
+        ],
+        "requests": 0
+      }
+    }
+  ]
+}

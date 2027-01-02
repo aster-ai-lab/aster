@@ -4,6 +4,7 @@ import os;
 import time;
 import ktui;
 import .editor;
+import .markdown;
 import .welcome;
 
 enum BlockRole { User, Assistant, Tool, Outcome }
@@ -343,6 +344,10 @@ fn render_transcript(buf: ktui::Buffer&, view: Transcript&, entries: const TurnB
         let rows = if item.elapsed >= 0 { 1 }
             else if item.command != .None {
                 max(1, ktui::paragraph(command_preview(item, history, width, false)).with_wrap().line_count(width))
+            } else if item.role == .Assistant {
+                var md = MarkdownDoc { .. };
+                let rendered = build_markdown(md, history[item.start..item.end], width, gray(200));
+                max(1, ktui::paragraph_from_text(rendered).with_wrap().line_count(width))
             } else { max(1, ktui::paragraph(history[item.start..item.end]).with_wrap().line_count(width)) };
         if !view.compact && offsets.len > 0 { total++; }
         total += rows + 2 * inset;
@@ -427,7 +432,12 @@ fn render_transcript(buf: ktui::Buffer&, view: Transcript&, entries: const TurnB
         var preview: u8[>..] = [];
         if item.command != .None { preview = command_preview(item, history, right - left - gutter, false); }
         let body = if item.command == .None { history[item.start..item.end] } else { preview[..] };
-        let text = ktui::styled_text(ktui::raw_text(body), color);
+        var md = MarkdownDoc { .. };
+        let text = if item.role == .Assistant {
+            build_markdown(md, body, right - left - gutter, color)
+        } else {
+            ktui::styled_text(ktui::raw_text(body), color)
+        };
         let pane = ktui::paragraph_from_text(text).with_wrap().with_scroll(0, min(65535, visible - text_y));
         ktui::render_paragraph(buf, ktui::rect(left, visible, right - left - gutter, lines), pane);
         if i == target && view.match_start >= 0 && y + highlight >= top && y + highlight < end {

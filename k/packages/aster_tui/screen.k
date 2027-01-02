@@ -1925,13 +1925,21 @@ fn apply_update(chat: Chat&, client: acpclient::Client&, line: const u8[:], stat
             let at = chat.history.len;
             format(chat.history, "\n", value::text(update, "title"), "\n");
             message_block(chat.transcript, chat.entries, .Tool, at + 1, chat.history.len - 1);
+            let status = value::text(update, "status");
+            if (status == "completed" || status == "failed") && chat.executions.len == 0 {
+                set_phase(chat.transcript, .Thinking, clock_ns());
+            }
         } else if kind == "tool_call_update" && value::text(update, "status").len > 0 {
             if update_command(chat, update) { return true; }
+            let status = value::text(update, "status");
             let at = chat.history.len;
-            format(chat.history, "[", value::text(update, "status"), "]");
+            format(chat.history, "[", status, "]");
             append_tool_content(chat.history, json::member(update, "content"));
             message_block(chat.transcript, chat.entries, .Tool, at, chat.history.len);
             chat.history.push('\n');
+            if (status == "completed" || status == "failed") && chat.executions.len == 0 {
+                set_phase(chat.transcript, .Thinking, clock_ns());
+            }
         } else if kind == "usage_update" {
             let meta = json::member(update, "_meta");
             chat.transcript.tokens = max(chat.transcript.tokens, value::number(meta, "sessionTotalTokens"));
@@ -1985,6 +1993,9 @@ fn update_command(chat: Chat&, update: json::Node?) -> bool {
         chat.executions[at] = chat.executions[chat.executions.len - 1];
         chat.executions.pop();
         chat.history.push('\n');
+        if chat.executions.len == 0 {
+            set_phase(chat.transcript, .Thinking, clock_ns());
+        }
     }
     chat.entries[index] = item;
     return true;
